@@ -7,6 +7,8 @@ import { Ionicons } from "@expo/vector-icons";
 import Entypo from "@expo/vector-icons/Entypo";
 import AntDesign from "@expo/vector-icons/AntDesign";
 import { colors } from "../services/values";
+import type { LastAttempt } from "../hooks/useExerciseOptions";
+import { findLastAttempt } from "../services/exerciseSearch";
 import ExerciseCard from "./ExerciseCard";
 import { useWorkoutForm } from "../hooks/useWorkoutForm";
 
@@ -14,6 +16,7 @@ type WorkoutFormState = ReturnType<typeof useWorkoutForm>;
 
 type Props = {
     form: WorkoutFormState;
+    lastAttempts?: Record<string, LastAttempt>;
     muscleGroup: string;
     onMuscleGroupChange: (value: string) => void;
     onBack: () => void;
@@ -24,6 +27,7 @@ type Props = {
 
 export default function WorkoutForm({
     form,
+    lastAttempts,
     muscleGroup,
     onMuscleGroupChange,
     onBack,
@@ -66,6 +70,7 @@ export default function WorkoutForm({
                     <ExerciseCard
                         key={i}
                         exercise={ex}
+                        lastAttempt={findLastAttempt(lastAttempts, ex.name)}
                         canRemove={exercises.length > 1}
                         onNameChange={(v) => updateExerciseName(i, v)}
                         onAddSet={() => addSet(i)}

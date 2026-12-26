@@ -52,7 +52,12 @@ export default function Workout({ navigation }: Props) {
 
   const workout = data?.workout ?? [];
 
-  const quickStartWorkout = (item: Workouts) => {};
+  const quickStartWorkout = (item: Workouts) =>
+    navigation.navigate("StartWorkout", {
+      id: item.id,
+      muscle_group: item.muscle_group,
+      exercises: item.exercises,
+    });
 
   const quickWorkout = (item: Workouts) => {
     Alert.alert("Quick Start", "Do you want to start this workout?", [
@@ -94,13 +99,7 @@ export default function Workout({ navigation }: Props) {
           renderItem={({ item }) => (
             <TouchableOpacity
               activeOpacity={0.7}
-              onPress={() =>
-                navigation.navigate("StartWorkout", {
-                  id: item.id,
-                  muscle_group: item.muscle_group,
-                  exercises: item.exercises,
-                })
-              }
+              onPress={() => quickStartWorkout(item)}
               onLongPress={() => quickWorkout(item)}
             >
               <View style={styles.card}>

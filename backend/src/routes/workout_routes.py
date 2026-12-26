@@ -1,9 +1,10 @@
 from fastapi import APIRouter, Depends, HTTPException
-from ..exercises import ALIASES, EXERCISES, canonical_name, exercise_names, key
+from ..exercises import ALIASES, EXACT_NAMES, EXERCISES, canonical_name, exercise_names, key
 from ..schemas import WorkoutUpload, WorkoutSplitUpdate
 from ..supabase_client import supabase_admin
 from ..dependencies import get_current_user, get_workouts
-from datetime import date
+from datetime import date, datetime, timezone
+from math import isfinite
 from dateutil.relativedelta import relativedelta
 from ..analytics.models import analyze_performance
 
@@ -25,7 +26,7 @@ def get_raw_data(user, today: date, *, all_history=False):
     page_size = 500
     while True:
         query = (supabase_admin.table("history")
-                 .select("date, exercises")
+                 .select("*" if all_history else "date, exercises")
                  .eq("user_id", user["id"])
                  .lte("date", str(today)))
         if not all_history:
@@ -79,6 +80,61 @@ def get_organized_data(data, exercise):
     
     org.sort(key=lambda d: d["date"])
     return org
+
+
+def log_time(row):
+    value = row.get("logged_at") or row.get("created_at")
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return float("-inf")
+    if not isinstance(value, datetime):
+        return float("-inf")
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.timestamp()
+
+
+def valid_set(entry):
+    if not isinstance(entry, dict):
+        return False
+    reps, weight = entry.get("reps"), entry.get("weight")
+    return (all(type(v) in (int, float) and isfinite(v) for v in (reps, weight))
+            and reps > 0 and weight >= 0)
+
+
+def last_attempts(rows, workouts):
+    # Preserve the query's stable ID order when older rows have no timestamp.
+    ordered = sorted(rows, key=lambda row: (row["date"], log_time(row)), reverse=True)
+    attempts = {}
+    for row in ordered:
+        session = {}
+        for name, details in (row.get("exercises") or {}).items():
+            label = key(canonical_name(name))
+            if not label or label in attempts or not isinstance(details, dict):
+                continue
+            sets = details.get("sets")
+            if not isinstance(sets, list):
+                continue
+            for entry in sets:
+                if valid_set(entry):
+                    session.setdefault(label, []).append({"reps": entry["reps"], "weight": entry["weight"]})
+        for label, sets in session.items():
+            attempts[label] = {"date": row["date"], "sets": sets}
+
+    # Include typed aliases and plurals even before a split is saved.
+    for alias, name in EXACT_NAMES.items():
+        if key(name) in attempts:
+            attempts[alias] = attempts[key(name)]
+
+    # Saved splits can also contain misspellings.
+    for workout in workouts:
+        for name in workout.get("exercises") or {}:
+            attempt = attempts.get(key(canonical_name(name)))
+            if attempt:
+                attempts[key(name)] = attempt
+    return attempts
 
 
 # Routes
@@ -161,6 +217,7 @@ def list_exercises(today: date | None = None, user: dict = Depends(get_current_u
     history = exercise_names([row for row in rows if row["date"] >= start])
     return {
         "history": history,
+        "lastAttempts": last_attempts(rows, workouts),
         "aliases": ALIASES,
         "suggestions": list(dict.fromkeys([*exercise_names(rows), *exercise_names(workouts), *EXERCISES])),
     }

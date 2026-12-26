@@ -2,6 +2,11 @@ import Fuse from "fuse.js";
 
 const normalize = (name: string) => name.toLowerCase().replace(/[\s_-]+/g, "");
 
+export function findLastAttempt<T>(attempts: Record<string, T> | undefined, name: string): T | undefined {
+  const key = normalize(name);
+  return attempts && Object.prototype.hasOwnProperty.call(attempts, key) ? attempts[key] : undefined;
+}
+
 export function createExerciseSearch(names: string[], aliases: Record<string, string> = {}) {
   const entries = new Map<string, string>();
   for (const name of names) {

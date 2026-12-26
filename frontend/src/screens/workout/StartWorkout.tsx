@@ -2,7 +2,8 @@ import { useState } from "react";
 import { Alert } from "react-native";
 import { api } from "../../services/api";
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
-import { useMutation } from "@tanstack/react-query";
+import { useExerciseOptions } from "../../hooks/useExerciseOptions";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import WorkoutForm, { FormButton } from "../../components/WorkoutForm";
 import { useWorkoutForm, ExercisesParam, getTodayDate } from "../../hooks/useWorkoutForm";
 
@@ -15,6 +16,7 @@ export default function StartWorkout({ navigation, route }: Props) {
         exercises: ExercisesParam;
     };
 
+    const { data: options } = useQuery({ ...useExerciseOptions(), refetchOnMount: "always" });
     const [muscleGroup, setMuscleGroup] = useState(muscle_group);
     const [saved, setSaved] = useState<ExercisesParam>(paramExercises);
     const [savedMuscleGroup, setSavedMuscleGroup] = useState(muscle_group);
@@ -133,6 +135,7 @@ export default function StartWorkout({ navigation, route }: Props) {
     return (
         <WorkoutForm
             form={form}
+            lastAttempts={options?.lastAttempts}
             muscleGroup={muscleGroup}
             onMuscleGroupChange={setMuscleGroup}
             onBack={handleGoBack}

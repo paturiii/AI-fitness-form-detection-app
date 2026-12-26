@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createExerciseSearch } from "../src/services/exerciseSearch.ts";
+import { createExerciseSearch, findLastAttempt } from "../src/services/exerciseSearch.ts";
 
 const search = createExerciseSearch([
   "Incline Bench Press", "Bench Press", "bench_press", "Push-Up",
@@ -37,4 +37,12 @@ test("short swaps work and equally strong substring results retain history prior
   assert.equal(find("press")[0], "Overhead Press");
   assert.equal(find("sqaut")[0], "Squat");
   assert.equal(find("bnech")[0], "Bench Press");
+});
+
+test("last attempts match formatted names and ignore inherited keys", () => {
+  const attempts = { benchpress: { sets: [{ reps: 8, weight: 100 }] } };
+  assert.equal(findLastAttempt(attempts, " BENCH_press "), attempts.benchpress);
+  assert.equal(findLastAttempt(attempts, "constructor"), undefined);
+  assert.equal(findLastAttempt(undefined, "Squat"), undefined);
+  assert.equal(findLastAttempt({ constructor: attempts.benchpress }, "constructor"), attempts.benchpress);
 });
