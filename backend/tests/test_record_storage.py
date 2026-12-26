@@ -81,3 +81,34 @@ class RecordingStorageTests(unittest.TestCase):
         response = self.client.get(f"/record/video/{uuid.uuid4().hex}")
         self.assertIn(response.status_code, (401, 403))
         self.storage.from_.assert_not_called()
+
+    def test_list_scoped_to_user_and_paginated_without_signed_links(self):
+        clip = uuid.uuid4().hex
+        created = "2026-12-24T17:00:00Z"
+        self.bucket.list.return_value = [
+            {"name": f"{clip}.mp4", "created_at": created, "metadata": {"size": 123}},
+            {"name": "folder", "created_at": None},
+            {"name": "other.mp4", "created_at": created},
+            {"name": f"{uuid.uuid4().hex}.mp4", "created_at": created},
+        ]
+        response = self.client.get("/record/videos?offset=3&limit=3&user_id=someone-else")
+        self.assertEqual(response.json(), {
+            "recordings": [{"analysis_id": clip, "created_at": created}],
+            "next_offset": 6,
+        })
+        self.bucket.list.assert_called_once_with(self.user["id"], {
+            "offset": 3, "limit": 4, "sortBy": {"column": "created_at", "order": "desc"},
+        })
+        self.bucket.create_signed_url.assert_not_called()
+
+    def test_empty_list_and_storage_failure(self):
+        self.bucket.list.return_value = []
+        self.assertEqual(self.client.get("/record/videos").json(),
+                         {"recordings": [], "next_offset": None})
+        self.bucket.list.side_effect = OSError("offline")
+        self.assertEqual(self.client.get("/record/videos").status_code, 502)
+
+    def test_unauthenticated_list_rejected(self):
+        self.client.app.dependency_overrides.clear()
+        self.assertIn(self.client.get("/record/videos").status_code, (401, 403))
+        self.storage.from_.assert_not_called()

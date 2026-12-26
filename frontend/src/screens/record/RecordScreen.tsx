@@ -14,6 +14,12 @@ import { useVideoPlayer, VideoView } from "expo-video";
 import { API_BASE_URL, getToken } from "../../services/api";
 import { card, colors } from "../../services/values";
 
+import { useQueryClient } from "@tanstack/react-query";
+import type { NativeStackScreenProps } from "@react-navigation/native-stack";
+import { useAuth } from "../../context/AuthContext";
+import PreviousRecordings from "./PreviousRecordings";
+import type { RecordStackParams } from "./RecordStack";
+
 const EXERCISES = [
   { key: "push_up", label: "Push Up", icon: "fitness" as const },
   { key: "squat", label: "Squat", icon: "body" as const },
@@ -46,7 +52,11 @@ type AnalysisResponse = {
   summary: AnalysisSummary;
 };
 
-export default function RecordScreen() {
+type Props = NativeStackScreenProps<RecordStackParams, "RecordScreen">;
+
+export default function RecordScreen({ navigation }: Props) {
+  const { user } = useAuth();
+  const queryClient = useQueryClient();
   const [exercise, setExercise] = useState<string>("push_up");
   const [pickedVideoUri, setPickedVideoUri] = useState<string | null>(null);
   const [pickedAsset, setPickedAsset] = useState<ImagePicker.ImagePickerAsset | null>(null);
@@ -125,6 +135,7 @@ export default function RecordScreen() {
 
       const data = (await response.json()) as AnalysisResponse;
       setResult(data);
+      queryClient.invalidateQueries({ queryKey: ["recordings", user?.id] });
     } catch (e: unknown) {
       const message = e instanceof Error ? e.message : "Something went wrong";
       Alert.alert("Analysis failed", message);
@@ -277,6 +288,10 @@ export default function RecordScreen() {
           )}
         </View>
       )}
+      <PreviousRecordings onPlay={clip => {
+        player.pause();
+        navigation.navigate("PreviewRecording", clip);
+      }} />
     </ScrollView>
   );
 }

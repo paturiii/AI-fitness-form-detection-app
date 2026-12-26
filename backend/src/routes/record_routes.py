@@ -1,4 +1,5 @@
 import logging
+import re
 import shutil
 import tempfile
 import uuid
@@ -104,6 +105,34 @@ def upload_video(
         "analysis_id": analysis_id.hex,
         "video_url": video_url,
         "summary": summary,
+    }
+
+
+@router.get("/videos")
+def list_recordings(
+    offset: int = Query(0, ge=0),
+    limit: int = Query(10, ge=1, le=50),
+    user: dict = Depends(get_current_user),
+):
+    """List only the caller's saved analyses. Sign links on demand at playback."""
+    bucket = _private_bucket()
+    try:
+        objects = bucket.list(str(user["id"]), {
+            "limit": limit + 1,
+            "offset": offset,
+            "sortBy": {"column": "created_at", "order": "desc"},
+        })
+    except Exception as exc:
+        raise HTTPException(502, "Could not load recordings") from exc
+
+    recordings = [
+        {"analysis_id": obj["name"][:-4], "created_at": obj["created_at"]}
+        for obj in objects[:limit]
+        if obj.get("created_at") and re.fullmatch(r"[0-9a-f]{32}\.mp4", obj["name"])
+    ]
+    return {
+        "recordings": recordings,
+        "next_offset": offset + limit if len(objects) > limit else None,
     }
 
 

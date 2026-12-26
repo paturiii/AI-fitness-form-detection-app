@@ -200,6 +200,7 @@ network and start the backend with `--host 0.0.0.0`.
 | Method | Path                                  | Notes                                                                                       |
 | ------ | ------------------------------------- | ------------------------------------------------------------------------------------------- |
 | `POST` | `/record/upload-video?exercise=<key>` | Multipart `video=<file>`. Bearer-authed. Currently supports `exercise=push_up`.             |
+| `GET`  | `/record/videos?offset=0&limit=10` | Lists the signed-in user’s annotated recordings newest first. Returns IDs, upload times and the next offset. |
 | `GET`  | `/record/video/{analysis_id}`         | Returns a fresh signed `{ video_url }` for the authenticated owner. Requires a bearer token. |
 
 ### Filming guidelines (push-ups)
