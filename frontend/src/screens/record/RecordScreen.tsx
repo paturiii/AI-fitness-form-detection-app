@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -13,6 +13,12 @@ import * as ImagePicker from "expo-image-picker";
 import { useVideoPlayer, VideoView } from "expo-video";
 import { API_BASE_URL, getToken } from "../../services/api";
 import { card, colors } from "../../services/values";
+
+import { useQueryClient } from "@tanstack/react-query";
+import type { NativeStackScreenProps } from "@react-navigation/native-stack";
+import { useAuth } from "../../context/AuthContext";
+import PreviousRecordings from "./PreviousRecordings";
+import type { RecordStackParams } from "./RecordStack";
 
 const EXERCISES = [
   { key: "push_up", label: "Push Up", icon: "fitness" as const },
@@ -46,19 +52,18 @@ type AnalysisResponse = {
   summary: AnalysisSummary;
 };
 
-export default function RecordScreen() {
+type Props = NativeStackScreenProps<RecordStackParams, "RecordScreen">;
+
+export default function RecordScreen({ navigation }: Props) {
+  const { user } = useAuth();
+  const queryClient = useQueryClient();
   const [exercise, setExercise] = useState<string>("push_up");
   const [pickedVideoUri, setPickedVideoUri] = useState<string | null>(null);
   const [pickedAsset, setPickedAsset] = useState<ImagePicker.ImagePickerAsset | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
   const [result, setResult] = useState<AnalysisResponse | null>(null);
 
-  // Whatever should be playing right now: the analyzed result if we have it,
-  // otherwise the raw picked clip as a preview.
-  const activeVideoUri = useMemo(() => {
-    if (result) return `${API_BASE_URL}${result.video_url}`;
-    return pickedVideoUri;
-  }, [result, pickedVideoUri]);
+  const activeVideoUri = result?.video_url ?? pickedVideoUri;
 
   const player = useVideoPlayer(activeVideoUri ?? null, (p: { loop: boolean }) => {
     p.loop = false;
@@ -130,6 +135,7 @@ export default function RecordScreen() {
 
       const data = (await response.json()) as AnalysisResponse;
       setResult(data);
+      queryClient.invalidateQueries({ queryKey: ["recordings", user?.id] });
     } catch (e: unknown) {
       const message = e instanceof Error ? e.message : "Something went wrong";
       Alert.alert("Analysis failed", message);
@@ -282,6 +288,10 @@ export default function RecordScreen() {
           )}
         </View>
       )}
+      <PreviousRecordings onPlay={clip => {
+        player.pause();
+        navigation.navigate("PreviewRecording", clip);
+      }} />
     </ScrollView>
   );
 }

@@ -49,7 +49,6 @@ Feedback is generated using **pose estimation + rule-based biomechanics**, ensur
 │   │   │   └── pose_detection/   # push_ups.py, deadlifts.py, ...
 │   │   └── routes/               # auth, history, profile, record, settings, workout
 │   ├── models/                   # MediaPipe .task files (gitignored, see setup)
-│   ├── processed_videos/         # transient annotated outputs (auto-cleaned)
 │   ├── requirements.txt
 │   └── .env
 └── frontend/
@@ -87,7 +86,7 @@ Feedback is generated using **pose estimation + rule-based biomechanics**, ensur
 - **Python**
 - **FastAPI** + **Uvicorn**
 - **Supabase** (auth + Postgres tables: `profile`, `history`, `workout_split`, ...)
-- Uploaded videos are analyzed in a temp file and **never persisted long-term** — the annotated MP4 is streamed back to the client once and then deleted.
+- OpenCV uses temporary files during analysis. The backend removes those files after processing and stores only annotated MP4s in private Supabase Storage.
 
 ---
 
@@ -107,7 +106,10 @@ Feedback is generated using **pose estimation + rule-based biomechanics**, ensur
 2. Go to **Settings → API** and copy:
    - `Project URL` → `SUPABASE_URL`
    - `anon public` key → `SUPABASE_KEY`
-3. (Optional) Disable email confirmation under **Auth → Settings → Email** to make signup instant during development
+   - Backend-only secret or service role key → `SUPABASE_SERVICE_KEY`. Never include this key in Expo.
+3. In **Storage → New bucket**, create `workout-videos`. Keep **Public bucket** off and restrict allowed MIME types to `video/mp4`. Check the project upload limit against the expected annotated clip size.
+4. The backend uses its service key, so no client Storage policies are required. Keep broad read/write policies off this bucket. Files live at `<authenticated-user-id>/<analysis-id>.mp4` until explicitly deleted. Anyone with a signed playback URL can use it for one hour. Expiration does not delete the video.
+5. (Optional) Disable email confirmation under **Auth → Settings → Email** to make signup instant during development
 
 ## Backend Setup
 
@@ -117,9 +119,7 @@ python -m venv venv
 source venv/bin/activate
 pip install -r requirements.txt
 
-# Create .env from the example
-cp .env.example .env
-# Fill in your Supabase credentials in .env
+# Set SUPABASE_URL, SUPABASE_KEY and SUPABASE_SERVICE_KEY in backend/.env
 
 # Run the server
 uvicorn src.main:app --reload --host 0.0.0.0 --port 8000
@@ -193,14 +193,15 @@ network and start the backend with `--host 0.0.0.0`.
 2. The clip is sent as multipart `POST /record/upload-video?exercise=push_up`.
 3. The backend writes the upload to a temp file, runs the per-exercise analyzer in `backend/src/analytics/pose_detection/` (currently `push_ups.py` — MediaPipe pose landmarker + a rule-based rep state machine), and produces an annotated MP4 with skeleton overlays and per-rep `GOOD` / `BAD` verdicts.
 4. The response is JSON: `{ analysis_id, video_url, summary: { good_reps, bad_reps, total_reps, reps: [...] } }`.
-5. The frontend streams the annotated clip from `GET /record/video/{analysis_id}` into an `expo-video` `VideoView` and renders the rep-by-rep breakdown underneath.
+5. The frontend streams the annotated clip directly from the signed Supabase `video_url` using `expo-video`. Existing local clips from older versions are not migrated or removed.
 
 ### `/record` API
 
 | Method | Path                                  | Notes                                                                                       |
 | ------ | ------------------------------------- | ------------------------------------------------------------------------------------------- |
 | `POST` | `/record/upload-video?exercise=<key>` | Multipart `video=<file>`. Bearer-authed. Currently supports `exercise=push_up`.             |
-| `GET`  | `/record/video/{analysis_id}`         | One-shot stream of the annotated MP4; the file is removed from disk once playback finishes. |
+| `GET`  | `/record/videos?offset=0&limit=10` | Lists the signed-in user’s annotated recordings newest first. Returns IDs, upload times and the next offset. |
+| `GET`  | `/record/video/{analysis_id}`         | Returns a fresh signed `{ video_url }` for the authenticated owner. Requires a bearer token. |
 
 ### Filming guidelines (push-ups)
 
