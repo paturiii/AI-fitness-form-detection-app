@@ -179,10 +179,10 @@ def _rep_to_json(rep: dict) -> dict:
 
 def analyze_pushups(
     input_video_path: str,
-    output_video_path: str,
+    output_video_path: Optional[str],
     model_path: Optional[str] = None,
 ) -> dict:
-    """Analyze a push-up video and write an annotated copy.
+    """Analyze a push-up video. Pass None for summary-only playback recovery.
 
     Returns a summary dict:
         {
@@ -207,20 +207,16 @@ def analyze_pushups(
         running_mode=vision.RunningMode.VIDEO,
         num_poses=1,
     )
-    detector = vision.PoseLandmarker.create_from_options(options)
 
+    detector = vision.PoseLandmarker.create_from_options(options)
     cap = cv2.VideoCapture(input_video_path)
     if not cap.isOpened():
+        detector.close()
         raise RuntimeError(f"Could not open video: {input_video_path}")
 
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
     width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
     height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-
-    # Write H.264-friendly mp4 so it streams in mobile players.
-    fourcc = cv2.VideoWriter_fourcc(*"mp4v")
-    os.makedirs(os.path.dirname(os.path.abspath(output_video_path)), exist_ok=True)
-    writer = cv2.VideoWriter(output_video_path, fourcc, fps, (width, height))
 
     reps: list[dict] = []
     current_rep: Optional[dict] = None
@@ -348,17 +344,41 @@ def analyze_pushups(
 
                 overlay["pushup_state"] = pushup_state
 
-            per_frame_overlay.append(overlay)
+            if output_video_path is not None:
+                per_frame_overlay.append(overlay)
             frame_idx += 1
             timestamp_ms += int(1000 / fps)
     finally:
         cap.release()
+        detector.close()
 
     # Close any rep still in progress at end-of-video so it shows in the replay.
     if current_rep is not None:
         current_rep["end_frame"] = max(0, frame_idx - 1)
         _finalize_rep(current_rep)
         reps.append(current_rep)
+
+    good_reps = sum(1 for r in reps if r["good"])
+    summary = {
+        "fps": fps,
+        "frame_count": frame_idx,
+        "total_reps": len(reps),
+        "good_reps": good_reps,
+        "bad_reps": len(reps) - good_reps,
+        "reps": [_rep_to_json(r) for r in reps],
+    }
+    if not frame_idx:
+        raise RuntimeError("No frames decoded")
+    if output_video_path is None:
+        return summary
+
+    # Only new uploads need an annotated MP4.
+    fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+    os.makedirs(os.path.dirname(os.path.abspath(output_video_path)), exist_ok=True)
+    writer = cv2.VideoWriter(output_video_path, fourcc, fps, (width, height))
+
+    if not writer.isOpened():
+        raise RuntimeError("Cannot encode annotated video")
 
     # Build a lookup so each frame knows what rep (if any) it belongs to.
     rep_by_frame: dict[int, dict] = {}
@@ -474,12 +494,4 @@ def analyze_pushups(
         cap.release()
         writer.release()
 
-    good_reps = sum(1 for r in reps if r["good"])
-    return {
-        "fps": fps,
-        "frame_count": frame_idx,
-        "total_reps": len(reps),
-        "good_reps": good_reps,
-        "bad_reps": len(reps) - good_reps,
-        "reps": [_rep_to_json(r) for r in reps],
-    }
+    return summary

@@ -46,7 +46,7 @@ Feedback is generated using **pose estimation + rule-based biomechanics**, ensur
 │   │   ├── supabase_client.py
 │   │   ├── schemas.py
 │   │   ├── analytics/
-│   │   │   └── pose_detection/   # push_ups.py, deadlifts.py, ...
+│   │   │   └── pose_detection/   # push_ups.py
 │   │   └── routes/               # auth, history, profile, record, settings, workout
 │   ├── models/                   # MediaPipe .task files (gitignored, see setup)
 │   ├── requirements.txt
@@ -86,7 +86,7 @@ Feedback is generated using **pose estimation + rule-based biomechanics**, ensur
 - **Python**
 - **FastAPI** + **Uvicorn**
 - **Supabase** (auth + Postgres tables: `profile`, `history`, `workout_split`, ...)
-- OpenCV uses temporary files during analysis. The backend removes those files after processing and stores only annotated MP4s in private Supabase Storage.
+- OpenCV uses temporary files during analysis. The backend removes those files after processing and stores annotated MP4s in private Supabase Storage and form reports in PostgreSQL.
 
 ---
 
@@ -108,8 +108,27 @@ Feedback is generated using **pose estimation + rule-based biomechanics**, ensur
    - `anon public` key → `SUPABASE_KEY`
    - Backend-only secret or service role key → `SUPABASE_SERVICE_KEY`. Never include this key in Expo.
 3. In **Storage → New bucket**, create `workout-videos`. Keep **Public bucket** off and restrict allowed MIME types to `video/mp4`. Check the project upload limit against the expected annotated clip size.
-4. The backend uses its service key, so no client Storage policies are required. Keep broad read/write policies off this bucket. Files live at `<authenticated-user-id>/<analysis-id>.mp4` until explicitly deleted. Anyone with a signed playback URL can use it for one hour. Expiration does not delete the video.
+4. For new projects, create the [video analyses table](#video-analyses-table) in the Supabase SQL Editor before running the backend. The backend stores each recording’s summary as JSONB in `public.video_analyses`. Only the backend service role needs table access. Keep the bucket private. Files live at `<authenticated-user-id>/<analysis-id>.mp4`. Signed links last one hour. Link expiration does not delete a recording.
 5. (Optional) Disable email confirmation under **Auth → Settings → Email** to make signup instant during development
+
+### Video analyses table
+
+Run once for a new project.
+
+```sql
+create table public.video_analyses (
+    id uuid primary key,
+    user_id uuid not null references auth.users(id) on delete cascade,
+    exercise text not null,
+    summary jsonb not null check (jsonb_typeof(summary) = 'object'),
+    recalculated boolean not null default false,
+    created_at timestamptz not null default now()
+);
+create index video_analyses_user_created_idx on public.video_analyses (user_id, created_at desc);
+alter table public.video_analyses enable row level security;
+revoke all on public.video_analyses from public, anon, authenticated;
+grant select, insert on public.video_analyses to service_role;
+```
 
 ## Backend Setup
 
@@ -195,11 +214,14 @@ network and start the backend with `--host 0.0.0.0`.
 4. The response is JSON: `{ analysis_id, video_url, summary: { good_reps, bad_reps, total_reps, reps: [...] } }`.
 5. The frontend streams the annotated clip directly from the signed Supabase `video_url` using `expo-video`. Existing local clips from older versions are not migrated or removed.
 
+6. Saved playback loads form details separately so the clip remains playable while the report loads. Tap a rep to jump to it. Older cloud clips without reports are analyzed once from the annotated MP4. These recalculated results may differ from the original overlay.
+
 ### `/record` API
 
 | Method | Path                                  | Notes                                                                                       |
 | ------ | ------------------------------------- | ------------------------------------------------------------------------------------------- |
 | `POST` | `/record/upload-video?exercise=<key>` | Multipart `video=<file>`. Bearer-authed. Currently supports `exercise=push_up`.             |
+| `POST` | `/record/video/{analysis_id}/analysis` | Returns the owner’s exercise, summary and recalculated flag. Saves a report if missing. |
 | `GET`  | `/record/videos?offset=0&limit=10` | Lists the signed-in user’s annotated recordings newest first. Returns IDs, upload times and the next offset. |
 | `GET`  | `/record/video/{analysis_id}`         | Returns a fresh signed `{ video_url }` for the authenticated owner. Requires a bearer token. |
 

@@ -18,6 +18,7 @@ import { card, colors } from "../../services/values";
 import { useQueryClient } from "@tanstack/react-query";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useAuth } from "../../context/AuthContext";
+import FormDetails, { type AnalysisSummary } from "./FormDetails";
 import PreviousRecordings from "./PreviousRecordings";
 import type { RecordStackParams } from "./RecordStack";
 
@@ -26,26 +27,6 @@ const EXERCISES = [
   { key: "squat", label: "Squat", icon: "body" as const },
   { key: "deadlift", label: "Deadlift", icon: "barbell" as const },
 ];
-
-type RepResult = {
-  rep_number: number;
-  start_frame: number;
-  end_frame: number;
-  min_elbow: number;
-  min_back: number;
-  max_back: number;
-  good: boolean;
-  issues: string[];
-};
-
-type AnalysisSummary = {
-  fps: number;
-  frame_count: number;
-  total_reps: number;
-  good_reps: number;
-  bad_reps: number;
-  reps: RepResult[];
-};
 
 type AnalysisResponse = {
   analysis_id: string;
@@ -256,61 +237,7 @@ export default function RecordScreen({ navigation }: Props) {
           </TouchableOpacity>
         )}
 
-        {result && (
-          <View style={styles.resultSection}>
-            <View style={styles.scoreRow}>
-              <View style={[styles.scoreCard, { borderColor: colors.green }]}>
-                <Text style={styles.scoreNumber}>{result.summary.good_reps}</Text>
-                <Text style={styles.scoreLabel}>Good reps</Text>
-              </View>
-              <View style={[styles.scoreCard, { borderColor: "#E55353" }]}>
-                <Text style={styles.scoreNumber}>{result.summary.bad_reps}</Text>
-                <Text style={styles.scoreLabel}>Bad reps</Text>
-              </View>
-              <View style={[styles.scoreCard, { borderColor: colors.purple }]}>
-                <Text style={styles.scoreNumber}>{result.summary.total_reps}</Text>
-                <Text style={styles.scoreLabel}>Total</Text>
-              </View>
-            </View>
-
-            <Text style={styles.sectionLabel}>Rep breakdown</Text>
-            {result.summary.reps.length === 0 ? (
-              <Text style={styles.emptyText}>
-                No complete reps were detected in this clip.
-              </Text>
-            ) : (
-              result.summary.reps.map((rep) => (
-                <View
-                  key={rep.rep_number}
-                  style={[
-                    styles.repCard,
-                    { borderLeftColor: rep.good ? colors.green : "#E55353" },
-                  ]}
-                >
-                  <View style={styles.repHeader}>
-                    <Text style={styles.repTitle}>Rep #{rep.rep_number}</Text>
-                    <Text
-                      style={[
-                        styles.repVerdict,
-                        { color: rep.good ? colors.green : "#E55353" },
-                      ]}
-                    >
-                      {rep.good ? "GOOD" : "BAD"}
-                    </Text>
-                  </View>
-                  <Text style={styles.repStats}>
-                    min elbow {rep.min_elbow}°  ·  back {rep.min_back}–{rep.max_back}°
-                  </Text>
-                  {rep.issues.map((issue) => (
-                    <Text key={issue} style={styles.repIssue}>
-                      • {issue}
-                    </Text>
-                  ))}
-                </View>
-              ))
-            )}
-          </View>
-        )}
+        {result && <FormDetails summary={result.summary} />}
         <PreviousRecordings onPlay={clip => {
           player.pause();
           navigation.navigate("PreviewRecording", clip);
@@ -458,71 +385,5 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
-  },
-
-  resultSection: {
-    marginTop: 4,
-  },
-  scoreRow: {
-    flexDirection: "row",
-    gap: 10,
-    marginBottom: 20,
-  },
-  scoreCard: {
-    flex: 1,
-    backgroundColor: card.cardBackgroundColor,
-    borderRadius: 14,
-    paddingVertical: 16,
-    alignItems: "center",
-    borderWidth: 1.5,
-  },
-  scoreNumber: {
-    color: "white",
-    fontSize: 24,
-    fontWeight: "800",
-  },
-  scoreLabel: {
-    color: "#999",
-    fontSize: 12,
-    marginTop: 4,
-    fontWeight: "600",
-  },
-  emptyText: {
-    color: "#888",
-    fontSize: 13,
-    fontStyle: "italic",
-  },
-  repCard: {
-    backgroundColor: card.cardBackgroundColor,
-    borderRadius: 12,
-    padding: 14,
-    marginBottom: 10,
-    borderLeftWidth: 4,
-  },
-  repHeader: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginBottom: 6,
-  },
-  repTitle: {
-    color: "white",
-    fontSize: 15,
-    fontWeight: "700",
-  },
-  repVerdict: {
-    fontSize: 13,
-    fontWeight: "800",
-    letterSpacing: 0.5,
-  },
-  repStats: {
-    color: "#bbb",
-    fontSize: 12,
-    marginBottom: 4,
-  },
-  repIssue: {
-    color: "#E0E0E0",
-    fontSize: 12,
-    marginTop: 2,
   },
 });

@@ -6,6 +6,7 @@ import uuid
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from postgrest.exceptions import APIError
 from storage3.exceptions import StorageApiError
 
 from ..analytics.pose_detection.push_ups import analyze_pushups
@@ -27,14 +28,46 @@ def _private_bucket():
     try:
         bucket = storage.get_bucket(VIDEO_BUCKET)
     except Exception as exc:
-        raise HTTPException(503, "Cannot access the workout-videos bucket") from exc
+        raise HTTPException(503, f"Cannot access the {VIDEO_BUCKET} bucket") from exc
     if bucket.public:
-        raise HTTPException(503, "The workout-videos bucket must be private")
+        raise HTTPException(503, f"The {VIDEO_BUCKET} bucket must be private")
     return storage.from_(VIDEO_BUCKET)
 
 
 def _video_path(user: dict, analysis_id: uuid.UUID) -> str:
     return f"{user['id']}/{analysis_id.hex}.mp4"
+
+
+def _load_report(user, analysis_id):
+    try:
+        rows = (
+            supabase_admin.table("video_analyses")
+            .select("exercise,summary,recalculated")
+            .eq("user_id", user["id"])
+            .eq("id", str(analysis_id))
+            .limit(1)
+            .execute()
+        ).data
+    except Exception as exc:
+        # A database outage must never trigger reanalysis.
+        raise HTTPException(502, "Could not load form details") from exc
+    return rows[0] if rows else None
+
+
+def _save_report(user, analysis_id, report):
+    row = {"id": str(analysis_id), "user_id": user["id"], **report}
+    try:
+        supabase_admin.table("video_analyses").insert(row).execute()
+    except APIError as exc:
+        # Concurrent requests may have already saved this report. Never overwrite it.
+        if exc.code == "23505":
+            existing = _load_report(user, analysis_id)
+            if existing:
+                return existing
+        raise HTTPException(502, "Could not save form details") from exc
+    except Exception as exc:
+        raise HTTPException(502, "Could not save form details") from exc
+    return report
 
 
 def _playback_url(bucket, path: str) -> str:
@@ -94,6 +127,9 @@ def upload_video(
     # The client cannot recover the ID if this request fails after upload.
     try:
         video_url = _playback_url(bucket, path)
+        _save_report(user, analysis_id, {
+            "exercise": exercise, "summary": summary, "recalculated": False,
+        })
     except HTTPException:
         try:
             bucket.remove([path])
@@ -140,3 +176,31 @@ def list_recordings(
 def get_annotated_video(analysis_id: uuid.UUID, user: dict = Depends(get_current_user)):
     """Renew playback access only within the authenticated user's folder."""
     return {"video_url": _playback_url(_private_bucket(), _video_path(user, analysis_id))}
+
+
+@router.post("/video/{analysis_id}/analysis")
+def recording_analysis(analysis_id: uuid.UUID, user: dict = Depends(get_current_user)):
+    """Return the original report, or recover it once from an older annotated clip."""
+    report = _load_report(user, analysis_id)
+    if report is not None:
+        return report
+
+    # Push-ups were the only supported exercise before reports were stored.
+    videos = _private_bucket()
+    with tempfile.TemporaryDirectory(prefix="smartform-replay-") as directory:
+        source = Path(directory) / "saved.mp4"
+        try:
+            source.write_bytes(videos.download(_video_path(user, analysis_id)))
+        except StorageApiError as exc:
+            if str(exc.status) == "404":
+                raise HTTPException(404, "Recording not found") from exc
+            raise HTTPException(502, "Could not load recording") from exc
+        except Exception as exc:
+            raise HTTPException(502, "Could not load recording") from exc
+        try:
+            summary = _ANALYZERS["push_up"](str(source), None)
+        except Exception as exc:
+            raise HTTPException(500, "Could not recalculate form details") from exc
+    return _save_report(user, analysis_id, {
+        "exercise": "push_up", "summary": summary, "recalculated": True,
+    })
