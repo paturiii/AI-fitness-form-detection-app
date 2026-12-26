@@ -4,6 +4,7 @@ import uuid
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+from storage3.exceptions import StorageApiError
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -21,6 +22,11 @@ class RecordingStorageTests(unittest.TestCase):
         self.client = TestClient(app)
         self.addCleanup(self.client.close)
         admin = self.enterContext(patch.object(routes, "supabase_admin"))
+        self.table = admin.table.return_value
+        self.query = self.table.select.return_value
+        self.query.eq.return_value = self.query
+        self.query.limit.return_value = self.query
+        self.query.execute.return_value.data = []
         self.storage = admin.storage
         self.storage.get_bucket.return_value.public = False
         self.bucket = self.storage.from_.return_value
@@ -112,3 +118,66 @@ class RecordingStorageTests(unittest.TestCase):
         self.client.app.dependency_overrides.clear()
         self.assertIn(self.client.get("/record/videos").status_code, (401, 403))
         self.storage.from_.assert_not_called()
+
+    def test_saved_report_round_trip(self):
+        response = self.upload().json()
+        clip = response["analysis_id"]
+        row = self.table.insert.call_args.args[0]
+        self.assertEqual(row["id"], str(uuid.UUID(clip)))
+        self.assertEqual(row["user_id"], self.user["id"])
+        self.assertEqual(row["summary"], response["summary"])
+        self.query.execute.return_value.data = [
+            {k: row[k] for k in ("summary", "exercise", "recalculated")}
+        ]
+        report = self.client.post(f"/record/video/{clip}/analysis").json()
+        self.assertEqual(report, {"summary": response["summary"], "exercise": "push_up",
+                                  "recalculated": False})
+        self.query.eq.assert_any_call("user_id", self.user["id"])
+        self.query.eq.assert_any_call("id", str(uuid.UUID(clip)))
+        self.bucket.download.assert_not_called()
+        self.assertEqual(self.analyzer.call_count, 1)
+
+    def test_old_recording_recalculated_once(self):
+        clip = uuid.uuid4().hex
+        self.bucket.download.return_value = b"annotated"
+        self.analyzer.side_effect = None
+        self.analyzer.return_value = {"reps": [], "total_reps": 0}
+        url = f"/record/video/{clip}/analysis"
+        report = self.client.post(url).json()
+        self.assertTrue(report["recalculated"])
+        self.bucket.download.assert_called_once_with(f"{self.user['id']}/{clip}.mp4")
+        source, output = self.analyzer.call_args.args
+        self.assertFalse(Path(source).exists())
+        self.assertIsNone(output)
+        self.query.execute.return_value.data = [report]
+        self.assertEqual(self.client.post(url).json(), report)
+        self.analyzer.assert_called_once()
+
+    def test_missing_recording_and_report_are_owner_scoped(self):
+        clip = uuid.uuid4().hex
+        missing = StorageApiError("missing", "not_found", 404)
+        self.bucket.download.side_effect = missing
+        url = f"/record/video/{clip}/analysis"
+        self.assertEqual(self.client.post(url + "?user_id=other").status_code, 404)
+        self.bucket.download.assert_called_once_with(f"{self.user['id']}/{clip}.mp4")
+        self.analyzer.assert_not_called()
+        self.client.app.dependency_overrides.clear()
+        self.assertIn(self.client.post(url).status_code, (401, 403))
+
+    def test_report_insert_failure_rolls_back_video(self):
+        self.table.insert.return_value.execute.side_effect = OSError("offline")
+        self.assertEqual(self.upload().status_code, 502)
+        self.bucket.remove.assert_called_once_with([self.bucket.upload.call_args.args[0]])
+
+    def test_storage_outage_does_not_trigger_reanalysis(self):
+        self.bucket.download.side_effect = StorageApiError("error", "unavailable", 503)
+        response = self.client.post(f"/record/video/{uuid.uuid4().hex}/analysis")
+        self.assertEqual(response.status_code, 502)
+        self.analyzer.assert_not_called()
+
+    def test_database_outage_never_triggers_reanalysis(self):
+        self.query.execute.side_effect = OSError("offline")
+        response = self.client.post(f"/record/video/{uuid.uuid4().hex}/analysis")
+        self.assertEqual(response.status_code, 502)
+        self.storage.from_.assert_not_called()
+        self.analyzer.assert_not_called()
