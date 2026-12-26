@@ -49,7 +49,7 @@ export default function WorkoutForm({
                 )}
             </View>
 
-            <ScrollView contentContainerStyle={styles.scroll}>
+            <ScrollView keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets contentContainerStyle={styles.scroll}>
                 {subtitle && <Text style={styles.subtitle}>{subtitle}</Text>}
 
                 <Text style={styles.label}>Muscle Group</Text>

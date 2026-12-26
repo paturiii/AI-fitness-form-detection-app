@@ -1,8 +1,11 @@
+import { getTodayDate } from "../../hooks/useWorkoutForm";
+import { useAuth } from "../../context/AuthContext";
+import ExerciseSearch from "../../components/ExerciseSearch";
 import {
   View,
   Text,
   Dimensions,
-  TextInput,
+  ScrollView,
   TouchableOpacity,
   StyleSheet,
   ActivityIndicator,
@@ -19,6 +22,7 @@ type Props = {
 };
 
 export default function AnalyticsScreen({ navigation }: Props) {
+  const { user } = useAuth();
   const [exercise, setExercise] = useState("");
   const [searchTerm, setSearchTerm] = useState("");
   const [mode, setMode] = useState<"every" | "monthly">("every");
@@ -30,29 +34,23 @@ export default function AnalyticsScreen({ navigation }: Props) {
     date: string;
   } | null>(null);
 
+  const today = getTodayDate();
   const endpoint =
     mode === "every"
       ? `/workouts/analytics?exercise=${encodeURIComponent(searchTerm)}`
       : `/workouts/analytics/monthly?exercise=${encodeURIComponent(searchTerm)}`;
 
   const { data, isLoading: loading } = useQuery({
-    queryKey: ["analytics", searchTerm, mode],
+    queryKey: ["analytics", user?.id, today, searchTerm, mode],
     queryFn: () => api<{
       exercise: string;
       timeline: { date: string; e1rm: number; volume: number }[];
       analysis?: { status: string; slope: number } | { Message: string };
-    }>(endpoint),
-    enabled: !!searchTerm,
+    }>(`${endpoint}&today=${today}`),
+    enabled: !!user && !!searchTerm,
   });
 
   const searched = !!searchTerm;
-
-  const triggerSearch = () => {
-    if (exercise.trim()) {
-      setTooltip(null);
-      setSearchTerm(exercise.trim());
-    }
-  };
 
   const labels = data?.timeline?.map((t: any) => t.date.slice(5)) ?? [];
   const maxLabels = 6;
@@ -63,7 +61,7 @@ export default function AnalyticsScreen({ navigation }: Props) {
   );
 
   return (
-    <View style={styles.container}>
+    <ScrollView style={styles.container} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
       <View style={styles.header}>
         <View style={{ flex: 1 }}>
           <Text style={styles.title}>Exercise Analytics</Text>
@@ -71,22 +69,19 @@ export default function AnalyticsScreen({ navigation }: Props) {
         </View>
       </View>
 
-      <View style={styles.searchRow}>
-        <TextInput
-          style={styles.input}
-          placeholder="e.g. Bench Press"
-          placeholderTextColor="#666"
+      <View style={{ marginBottom: 20 }}>
+        <ExerciseSearch
           value={exercise}
-          onChangeText={setExercise}
-          onSubmitEditing={triggerSearch}
-          returnKeyType="search"
+          showAlternatives={searched && data?.timeline.length === 0}
+          onChange={(name) => {
+            setExercise(name);
+            setSearchTerm("");
+            setTooltip(null);
+          }}
+          onSearch={(name) => {
+            setSearchTerm(name);
+          }}
         />
-        <TouchableOpacity
-          style={styles.searchBtn}
-          onPress={triggerSearch}
-        >
-          <Ionicons name="search" size={20} color="#fff" />
-        </TouchableOpacity>
       </View>
 
       <View style={{ position: "relative", zIndex: 10, marginBottom: 16 }}>
@@ -259,11 +254,11 @@ export default function AnalyticsScreen({ navigation }: Props) {
           <Ionicons name="analytics-outline" size={48} color="#333" />
           <Text style={styles.emptyTitle}>No data found</Text>
           <Text style={styles.emptySubtitle}>
-            No history for "{exercise}"
+            No history for "{searchTerm}"
           </Text>
         </View>
       )}
-    </View>
+    </ScrollView>
   );
 }
 
@@ -271,8 +266,11 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: "#0f0f0f",
+  },
+  content: {
     paddingHorizontal: 20,
     paddingTop: 60,
+    paddingBottom: 40,
   },
   header: {
     flexDirection: "row",
@@ -298,28 +296,6 @@ const styles = StyleSheet.create({
     color: "#666",
     fontWeight: "500",
     marginTop: 2,
-  },
-  searchRow: {
-    flexDirection: "row",
-    gap: 10,
-    marginBottom: 24,
-  },
-  input: {
-    flex: 1,
-    backgroundColor: "#1a1a1a",
-    color: "#fff",
-    borderRadius: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    fontSize: 16,
-  },
-  searchBtn: {
-    width: 48,
-    height: 48,
-    borderRadius: 12,
-    backgroundColor: "#3C6E71",
-    justifyContent: "center",
-    alignItems: "center",
   },
   chartCard: {
     backgroundColor: "#1a1a1a",

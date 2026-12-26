@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { ExerciseEntry, SetEntry } from "../components/ExerciseCard";
+import type { ExerciseEntry, SetEntry } from "../components/ExerciseCard";
 
 export type SetData = { reps: number; weight: number };
 export type ExercisesParam = Record<string, { sets: SetData[] }>;
@@ -16,6 +16,7 @@ export function useWorkoutForm(initialExercises: ExerciseEntry[]) {
 
     const invalidateAll = () => {
         queryClient.invalidateQueries({ queryKey: ["history"] });
+        queryClient.invalidateQueries({ queryKey: ["exerciseNames"] });
         queryClient.invalidateQueries({ queryKey: ["workouts"] });
         queryClient.invalidateQueries({ queryKey: ["profile"] });
         queryClient.invalidateQueries({ queryKey: ["analytics"] });
@@ -62,15 +63,14 @@ export function useWorkoutForm(initialExercises: ExerciseEntry[]) {
     };
 
     const buildExerciseMap = (): ExercisesParam => {
-        const map: ExercisesParam = {};
+        const map: ExercisesParam = Object.create(null);
         for (const ex of exercises) {
             if (ex.name.trim()) {
-                map[ex.name.trim()] = {
-                    sets: ex.sets.map(s => ({
-                        reps: parseInt(s.reps) || 0,
-                        weight: parseInt(s.weight) || 0,
-                    })),
-                };
+                const entry = map[ex.name.trim()] ??= { sets: [] };
+                entry.sets.push(...ex.sets.map(s => ({
+                    reps: parseInt(s.reps) || 0,
+                    weight: parseInt(s.weight) || 0,
+                })));
             }
         }
         return map;

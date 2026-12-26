@@ -1,3 +1,4 @@
+import ExerciseSearch from "./ExerciseSearch";
 import { View, Text, TextInput, TouchableOpacity, StyleSheet } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { colors } from "../services/values";
@@ -27,15 +28,9 @@ export default function ExerciseCard({
     return (
         <View style={styles.card}>
             <View style={styles.header}>
-                <TextInput
-                    style={[styles.input, { flex: 1, marginBottom: 0 }]}
-                    placeholder="Exercise name"
-                    placeholderTextColor="#888"
-                    value={exercise.name}
-                    onChangeText={onNameChange}
-                />
+                <ExerciseSearch value={exercise.name} onChange={onNameChange} />
                 {canRemove && (
-                    <TouchableOpacity onPress={onRemove}>
+                    <TouchableOpacity style={{ paddingTop: 10 }} onPress={onRemove}>
                         <Ionicons name="close-circle" size={24} color="#ff4444" />
                     </TouchableOpacity>
                 )}
@@ -86,7 +81,7 @@ const styles = StyleSheet.create({
 
     header: {
         flexDirection: "row",
-        alignItems: "center",
+        alignItems: "flex-start",
         gap: 8,
         marginBottom: 12,
     },
