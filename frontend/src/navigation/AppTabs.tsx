@@ -1,9 +1,7 @@
-import React from "react";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { Ionicons } from "@expo/vector-icons";
 import HistoryScreenStack from "../screens/history/HistoryScreenStack";
 import ProfileScreenStack from "../screens/profile/ProfileStack";
-import SettingsScreen from "../screens/settings/SettingsScreen";
 import WorkoutStack from "../screens/workout/WorkoutStack";
 import RecordStack from "../screens/record/RecordStack";
 
