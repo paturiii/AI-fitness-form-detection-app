@@ -1,4 +1,3 @@
-import React from "react";
 import {
   View,
   Text,
@@ -13,7 +12,6 @@ import { useAuth } from "../../context/AuthContext";
 import { api } from "../../services/api";
 import { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useQuery } from "@tanstack/react-query";
-import { colors } from "../../services/values";
 
 type MonthlyCounts = Record<string, number>;
 

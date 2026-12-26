@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import { useState } from "react";
 import { Alert } from "react-native";
 import { api } from "../../services/api";
 import { NativeStackScreenProps } from "@react-navigation/native-stack";

@@ -1,4 +1,3 @@
-import { View } from "react-native";
 import NewWorkout from "./NewWorkout";
 import Workout from "./WorkoutScreen";
 import StartWorkout from "./StartWorkout";
