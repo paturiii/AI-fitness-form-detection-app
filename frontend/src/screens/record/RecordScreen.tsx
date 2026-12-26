@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -8,6 +8,7 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
 import { useVideoPlayer, VideoView } from "expo-video";
@@ -58,12 +59,13 @@ export default function RecordScreen({ navigation }: Props) {
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const [exercise, setExercise] = useState<string>("push_up");
-  const [pickedVideoUri, setPickedVideoUri] = useState<string | null>(null);
+  const scroll = useRef<ScrollView>(null);
+  const requestId = useRef(0);
   const [pickedAsset, setPickedAsset] = useState<ImagePicker.ImagePickerAsset | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
   const [result, setResult] = useState<AnalysisResponse | null>(null);
 
-  const activeVideoUri = result?.video_url ?? pickedVideoUri;
+  const activeVideoUri = result?.video_url ?? pickedAsset?.uri;
 
   const player = useVideoPlayer(activeVideoUri ?? null, (p: { loop: boolean }) => {
     p.loop = false;
@@ -84,7 +86,6 @@ export default function RecordScreen({ navigation }: Props) {
     if (!asset?.uri) return;
     setResult(null);
     setPickedAsset(asset);
-    setPickedVideoUri(asset.uri);
   };
 
   const recordWithCamera = async () => {
@@ -103,11 +104,11 @@ export default function RecordScreen({ navigation }: Props) {
     if (!asset?.uri) return;
     setResult(null);
     setPickedAsset(asset);
-    setPickedVideoUri(asset.uri);
   };
 
   const analyze = async () => {
     if (!pickedAsset?.uri) return;
+    const id = ++requestId.current;
     setAnalyzing(true);
     try {
       const formData = new FormData();
@@ -134,165 +135,188 @@ export default function RecordScreen({ navigation }: Props) {
       }
 
       const data = (await response.json()) as AnalysisResponse;
-      setResult(data);
+      if (id === requestId.current) setResult(data);
       queryClient.invalidateQueries({ queryKey: ["recordings", user?.id] });
     } catch (e: unknown) {
+      if (id !== requestId.current) return;
       const message = e instanceof Error ? e.message : "Something went wrong";
       Alert.alert("Analysis failed", message);
     } finally {
-      setAnalyzing(false);
+      if (id === requestId.current) setAnalyzing(false);
     }
   };
 
   const reset = () => {
+    // A cleared upload can finish in the background without restoring its preview.
+    requestId.current++;
+    player.pause();
+    setAnalyzing(false);
+    scroll.current?.scrollTo({ y: 0, animated: false });
     setResult(null);
     setPickedAsset(null);
-    setPickedVideoUri(null);
   };
 
   return (
-    <ScrollView
-      style={styles.container}
-      contentContainerStyle={styles.contentContainer}
-      showsVerticalScrollIndicator={false}
-    >
-      <Text style={styles.title}>SmartForm Analysis</Text>
-      <Text style={styles.subtitle}>
-        Record or pick a workout video to get rep-by-rep form feedback.
-      </Text>
-
-      {activeVideoUri ? (
-        <View style={styles.playerContainer}>
-          <VideoView
-            style={styles.player}
-            player={player}
-            contentFit="contain"
-            nativeControls
-          />
-          <TouchableOpacity style={styles.changeButton} onPress={reset}>
-            <Ionicons name="refresh" size={16} color="white" />
-            <Text style={styles.changeButtonText}>Choose another video</Text>
+    <SafeAreaView edges={["top"]} style={styles.container}>
+      <View style={styles.header}>
+        <Text style={styles.title}>SmartForm Analysis</Text>
+        {activeVideoUri && (
+          <TouchableOpacity
+            style={styles.clearButton}
+            onPress={reset}
+            accessibilityRole="button"
+            accessibilityLabel="Clear current video and results"
+            accessibilityHint="Saved recordings stay in your history"
+          >
+            <Ionicons name="close" size={18} color="white" />
+            <Text style={styles.clearText}>Clear</Text>
           </TouchableOpacity>
-        </View>
-      ) : (
-        <View style={styles.pickerRow}>
-          <TouchableOpacity style={styles.pickerCard} onPress={recordWithCamera}>
-            <View style={styles.pickerIconCircle}>
-              <Ionicons name="videocam" size={32} color="white" />
-            </View>
-            <Text style={styles.pickerLabel}>Record</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity style={styles.pickerCard} onPress={pickFromLibrary}>
-            <View style={styles.pickerIconCircle}>
-              <Ionicons name="folder-open" size={32} color="white" />
-            </View>
-            <Text style={styles.pickerLabel}>From Library</Text>
-          </TouchableOpacity>
-        </View>
-      )}
-
-      <Text style={styles.sectionLabel}>Exercise Type</Text>
-      <View style={styles.exerciseRow}>
-        {EXERCISES.map((ex) => {
-          const active = exercise === ex.key;
-          return (
-            <TouchableOpacity
-              key={ex.key}
-              style={[styles.exerciseChip, active && styles.exerciseChipActive]}
-              onPress={() => setExercise(ex.key)}
-            >
-              <Ionicons name={ex.icon} size={15} color={active ? "white" : "#999"} />
-              <Text
-                style={[
-                  styles.exerciseChipText,
-                  active && styles.exerciseChipTextActive,
-                ]}
-              >
-                {ex.label}
-              </Text>
-            </TouchableOpacity>
-          );
-        })}
+        )}
       </View>
+      <ScrollView
+        ref={scroll}
+        contentContainerStyle={styles.contentContainer}
+        showsVerticalScrollIndicator={false}
+      >
+        {!activeVideoUri && (
+          <Text style={styles.subtitle}>
+            Record or pick a workout video to get rep-by-rep form feedback.
+          </Text>
+        )}
 
-      {pickedAsset && !result && (
-        <TouchableOpacity
-          style={[styles.analyzeBtn, analyzing && styles.analyzeBtnDisabled]}
-          onPress={analyze}
-          disabled={analyzing}
-        >
-          {analyzing ? (
-            <View style={styles.analyzingRow}>
-              <ActivityIndicator color="white" />
-              <Text style={styles.analyzeBtnText}>Analyzing…</Text>
-            </View>
-          ) : (
-            <Text style={styles.analyzeBtnText}>Analyze Form</Text>
-          )}
-        </TouchableOpacity>
-      )}
-
-      {result && (
-        <View style={styles.resultSection}>
-          <View style={styles.scoreRow}>
-            <View style={[styles.scoreCard, { borderColor: colors.green }]}>
-              <Text style={styles.scoreNumber}>{result.summary.good_reps}</Text>
-              <Text style={styles.scoreLabel}>Good reps</Text>
-            </View>
-            <View style={[styles.scoreCard, { borderColor: "#E55353" }]}>
-              <Text style={styles.scoreNumber}>{result.summary.bad_reps}</Text>
-              <Text style={styles.scoreLabel}>Bad reps</Text>
-            </View>
-            <View style={[styles.scoreCard, { borderColor: colors.purple }]}>
-              <Text style={styles.scoreNumber}>{result.summary.total_reps}</Text>
-              <Text style={styles.scoreLabel}>Total</Text>
-            </View>
+        {activeVideoUri ? (
+          <View style={styles.playerContainer}>
+            <VideoView
+              style={styles.player}
+              player={player}
+              contentFit="contain"
+              nativeControls
+            />
           </View>
-
-          <Text style={styles.sectionLabel}>Rep breakdown</Text>
-          {result.summary.reps.length === 0 ? (
-            <Text style={styles.emptyText}>
-              No complete reps were detected in this clip.
-            </Text>
-          ) : (
-            result.summary.reps.map((rep) => (
-              <View
-                key={rep.rep_number}
-                style={[
-                  styles.repCard,
-                  { borderLeftColor: rep.good ? colors.green : "#E55353" },
-                ]}
-              >
-                <View style={styles.repHeader}>
-                  <Text style={styles.repTitle}>Rep #{rep.rep_number}</Text>
-                  <Text
-                    style={[
-                      styles.repVerdict,
-                      { color: rep.good ? colors.green : "#E55353" },
-                    ]}
-                  >
-                    {rep.good ? "GOOD" : "BAD"}
-                  </Text>
-                </View>
-                <Text style={styles.repStats}>
-                  min elbow {rep.min_elbow}°  ·  back {rep.min_back}–{rep.max_back}°
-                </Text>
-                {rep.issues.map((issue) => (
-                  <Text key={issue} style={styles.repIssue}>
-                    • {issue}
-                  </Text>
-                ))}
+        ) : (
+          <View style={styles.pickerRow}>
+            <TouchableOpacity style={styles.pickerCard} onPress={recordWithCamera}>
+              <View style={styles.pickerIconCircle}>
+                <Ionicons name="videocam" size={32} color="white" />
               </View>
-            ))
-          )}
-        </View>
-      )}
-      <PreviousRecordings onPlay={clip => {
-        player.pause();
-        navigation.navigate("PreviewRecording", clip);
-      }} />
-    </ScrollView>
+              <Text style={styles.pickerLabel}>Record</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity style={styles.pickerCard} onPress={pickFromLibrary}>
+              <View style={styles.pickerIconCircle}>
+                <Ionicons name="folder-open" size={32} color="white" />
+              </View>
+              <Text style={styles.pickerLabel}>From Library</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+
+        {!result && !analyzing && (
+          <>
+            <Text style={styles.sectionLabel}>Exercise Type</Text>
+            <View style={styles.exerciseRow}>
+              {EXERCISES.map((ex) => {
+                const active = exercise === ex.key;
+                return (
+                  <TouchableOpacity
+                    key={ex.key}
+                    style={[styles.exerciseChip, active && styles.exerciseChipActive]}
+                    onPress={() => setExercise(ex.key)}
+                  >
+                    <Ionicons name={ex.icon} size={15} color={active ? "white" : "#999"} />
+                    <Text
+                      style={[
+                        styles.exerciseChipText,
+                        active && styles.exerciseChipTextActive,
+                      ]}
+                    >
+                      {ex.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </>
+        )}
+
+        {pickedAsset && !result && (
+          <TouchableOpacity
+            style={[styles.analyzeBtn, analyzing && styles.analyzeBtnDisabled]}
+            onPress={analyze}
+            disabled={analyzing}
+          >
+            {analyzing ? (
+              <View style={styles.analyzingRow}>
+                <ActivityIndicator color="white" />
+                <Text style={styles.analyzeBtnText}>Analyzing…</Text>
+              </View>
+            ) : (
+              <Text style={styles.analyzeBtnText}>Analyze Form</Text>
+            )}
+          </TouchableOpacity>
+        )}
+
+        {result && (
+          <View style={styles.resultSection}>
+            <View style={styles.scoreRow}>
+              <View style={[styles.scoreCard, { borderColor: colors.green }]}>
+                <Text style={styles.scoreNumber}>{result.summary.good_reps}</Text>
+                <Text style={styles.scoreLabel}>Good reps</Text>
+              </View>
+              <View style={[styles.scoreCard, { borderColor: "#E55353" }]}>
+                <Text style={styles.scoreNumber}>{result.summary.bad_reps}</Text>
+                <Text style={styles.scoreLabel}>Bad reps</Text>
+              </View>
+              <View style={[styles.scoreCard, { borderColor: colors.purple }]}>
+                <Text style={styles.scoreNumber}>{result.summary.total_reps}</Text>
+                <Text style={styles.scoreLabel}>Total</Text>
+              </View>
+            </View>
+
+            <Text style={styles.sectionLabel}>Rep breakdown</Text>
+            {result.summary.reps.length === 0 ? (
+              <Text style={styles.emptyText}>
+                No complete reps were detected in this clip.
+              </Text>
+            ) : (
+              result.summary.reps.map((rep) => (
+                <View
+                  key={rep.rep_number}
+                  style={[
+                    styles.repCard,
+                    { borderLeftColor: rep.good ? colors.green : "#E55353" },
+                  ]}
+                >
+                  <View style={styles.repHeader}>
+                    <Text style={styles.repTitle}>Rep #{rep.rep_number}</Text>
+                    <Text
+                      style={[
+                        styles.repVerdict,
+                        { color: rep.good ? colors.green : "#E55353" },
+                      ]}
+                    >
+                      {rep.good ? "GOOD" : "BAD"}
+                    </Text>
+                  </View>
+                  <Text style={styles.repStats}>
+                    min elbow {rep.min_elbow}°  ·  back {rep.min_back}–{rep.max_back}°
+                  </Text>
+                  {rep.issues.map((issue) => (
+                    <Text key={issue} style={styles.repIssue}>
+                      • {issue}
+                    </Text>
+                  ))}
+                </View>
+              ))
+            )}
+          </View>
+        )}
+        <PreviousRecordings onPlay={clip => {
+          player.pause();
+          navigation.navigate("PreviewRecording", clip);
+        }} />
+      </ScrollView>
+    </SafeAreaView>
   );
 }
 
@@ -303,12 +327,20 @@ const styles = StyleSheet.create({
   },
   contentContainer: {
     paddingHorizontal: card.horizontalPadding,
-    paddingTop: 60,
     paddingBottom: 40,
   },
+  header: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingTop: 8,
+    paddingHorizontal: card.horizontalPadding,
+    paddingBottom: 10,
+  },
   title: {
+    flex: 1,
     color: "white",
-    fontSize: 28,
+    fontSize: 24,
     fontWeight: "800",
     marginBottom: 4,
   },
@@ -355,17 +387,17 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     backgroundColor: "#000",
   },
-  changeButton: {
+  clearButton: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
-    marginTop: 10,
-    paddingVertical: 10,
+    minHeight: 44,
+    paddingHorizontal: 12,
     borderRadius: 10,
     backgroundColor: colors.inputfields,
   },
-  changeButtonText: {
+  clearText: {
     color: "white",
     fontSize: 13,
     fontWeight: "600",
