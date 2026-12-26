@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -53,12 +53,7 @@ export default function RecordScreen() {
   const [analyzing, setAnalyzing] = useState(false);
   const [result, setResult] = useState<AnalysisResponse | null>(null);
 
-  // Whatever should be playing right now: the analyzed result if we have it,
-  // otherwise the raw picked clip as a preview.
-  const activeVideoUri = useMemo(() => {
-    if (result) return `${API_BASE_URL}${result.video_url}`;
-    return pickedVideoUri;
-  }, [result, pickedVideoUri]);
+  const activeVideoUri = result?.video_url ?? pickedVideoUri;
 
   const player = useVideoPlayer(activeVideoUri ?? null, (p: { loop: boolean }) => {
     p.loop = false;
