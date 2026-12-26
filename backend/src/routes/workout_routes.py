@@ -1,8 +1,9 @@
 from fastapi import APIRouter, Depends, HTTPException
+from ..exercises import ALIASES, EXERCISES, canonical_name, exercise_names, key
 from ..schemas import WorkoutUpload, WorkoutSplitUpdate
 from ..supabase_client import supabase_admin
 from ..dependencies import get_current_user, get_workouts
-from datetime import datetime
+from datetime import date
 from dateutil.relativedelta import relativedelta
 from ..analytics.models import analyze_performance
 
@@ -15,44 +16,48 @@ volume = ∑ weight * reps * sets
 """
 
 # Helper Functions
-def normalize(name: str) -> list[str]:
-    return name.lower().replace("-", " ").replace("_", " ").split()
+def analytics_start(today: date) -> str:
+    return str((today - relativedelta(months=6)).replace(day=1))
 
-def get_raw_data(user):
-    date = datetime.now().date()
-    six = (date - relativedelta(months=6)).replace(day=1)
 
-    res = (
-        supabase_admin.table("history")
-        .select("date, exercises")
-        .eq("user_id", user["id"])
-        .gte("date", str(six))
-        .lte("date", str(date))
-        .order("date", desc= False)
-        .limit(250)
-        .execute()
-    )
+def get_raw_data(user, today: date, *, all_history=False):
+    rows = []
+    page_size = 500
+    while True:
+        query = (supabase_admin.table("history")
+                 .select("date, exercises")
+                 .eq("user_id", user["id"])
+                 .lte("date", str(today)))
+        if not all_history:
+            query = query.gte("date", analytics_start(today))
+        page = (query.order("date", desc=True).order("id", desc=True)
+                .range(len(rows), len(rows) + page_size - 1).execute().data)
+        rows.extend(page)
+        if len(page) < page_size:
+            return rows
 
-    return res.data
 
-def get_organized_data(data, search_tokens):
+def get_organized_data(data, exercise):
+    target = key(exercise)
 
     org = []
     
     for i in data:
-        exercises_dict = i.get('exercises', {})
-        ex = next(
-            (v for k, v in exercises_dict.items() if normalize(k) == search_tokens),
-            None,
-        )
-       
-        if not ex:
+        sets = [
+            entry
+            for name, details in (i.get("exercises") or {}).items()
+            if key(canonical_name(name)) == target
+            if isinstance(details, dict) and isinstance(details.get("sets"), list)
+            for entry in details["sets"]
+            if isinstance(entry, dict)
+        ]
+        if not sets:
             continue
-       
+
         max_e1rm = 0
         total_volume = 0
         
-        for s in ex['sets']:
+        for s in sets:
             reps = s.get('reps', 0)
             weight = s.get('weight', 0)
             
@@ -148,11 +153,24 @@ async def add_split(workout: WorkoutUpload, user: dict = Depends(get_current_use
     return {"message": 'Split added', 'data': res.data}
 
 
+@router.get("/exercises")
+def list_exercises(today: date | None = None, user: dict = Depends(get_current_user), workouts: list = Depends(get_workouts)):
+    today = today or date.today()
+    rows = get_raw_data(user, today, all_history=True)
+    start = analytics_start(today)
+    history = exercise_names([row for row in rows if row["date"] >= start])
+    return {
+        "history": history,
+        "aliases": ALIASES,
+        "suggestions": list(dict.fromkeys([*exercise_names(rows), *exercise_names(workouts), *EXERCISES])),
+    }
+
+
 @router.get("/analytics")
-async def get_exercises_analytics(exercise: str, user: dict = Depends(get_current_user)):
-    search_tokens = normalize(exercise)
-    res = get_raw_data(user)
-    data = get_organized_data(res, search_tokens)
+async def get_exercises_analytics(exercise: str, today: date | None = None, user: dict = Depends(get_current_user)):
+    exercise = canonical_name(exercise)
+    res = get_raw_data(user, today or date.today())
+    data = get_organized_data(res, exercise)
 
     analysis = analyze_performance(data)
 
@@ -160,9 +178,9 @@ async def get_exercises_analytics(exercise: str, user: dict = Depends(get_curren
     
 
 @router.get('/analytics/monthly')
-async def monthly_stats(exercise: str, user: dict = Depends(get_current_user)):
-    search_tokens = normalize(exercise)
-    raw = get_organized_data(get_raw_data(user), search_tokens)
+async def monthly_stats(exercise: str, today: date | None = None, user: dict = Depends(get_current_user)):
+    exercise = canonical_name(exercise)
+    raw = get_organized_data(get_raw_data(user, today or date.today()), exercise)
 
     buckets: dict[str, dict] = {}
     for entry in raw:
