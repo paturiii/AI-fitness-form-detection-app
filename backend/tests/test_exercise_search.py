@@ -39,6 +39,46 @@ class ExerciseSearchTests(unittest.TestCase):
         self.assertIn("Split Move", data["suggestions"])
         self.assertIn("Deadlift", data["suggestions"])
 
+    def test_last_attempt_is_per_exercise_across_splits(self):
+        latest = [{"reps": 8, "weight": 110}, {"reps": 5, "weight": 105}]
+        self.rows[1]["exercises"]["BENCH_press"] = {"sets": latest}
+        self.rows[1]["exercises"]["Push-Ups"] = {"sets": [{"reps": 10, "weight": 0}]}
+        data = self.client.get("/workouts/exercises").json()["lastAttempts"]
+        self.assertEqual(data["benchpress"], {"date": "2026-01-08", "sets": latest})
+        self.assertEqual(data["inclinebenchpress"]["date"], "2026-01-01")
+        self.assertEqual(data["pushup"]["sets"], [{"reps": 10, "weight": 0}])
+        self.assertNotIn("splitmove", data)
+
+    def test_latest_same_day_attempt_and_saved_alias(self):
+        def workout(time, reps):
+            return {"date": "2026-01-08", "logged_at": time, "exercises": {
+                "Romanian Deadlift": {"sets": [{"reps": reps, "weight": 100}]},
+            }}
+
+        rows = [workout("2026-01-08T08:00:00Z", 4), workout("2026-01-08T18:00:00Z", 7),
+                workout("2026-01-08T20:00:00Z", 0)]
+        attempts = routes.last_attempts(rows, [{"exercises": {"RDL": {}}}])
+        self.assertEqual(attempts["rdl"]["sets"], [{"reps": 7, "weight": 100}])
+
+    def test_same_day_offsets_and_unsaved_aliases(self):
+        rows = [{"date": "2026-01-08", "logged_at": stamp, "exercises": {
+            "Overhead Press": {"sets": [{"reps": reps, "weight": 55}]},
+        }} for stamp, reps in [(None, 1), ("2026-01-08T17:00:00Z", 2),
+                               ("2026-01-08T12:00:00.5-05:00", 3)]]
+        attempts = routes.last_attempts(rows, [])
+        self.assertEqual(attempts["ohp"]["sets"][0]["reps"], 3)
+        self.assertEqual(attempts["overheadpresses"], attempts["ohp"])
+
+    def test_skip_empty_attempt_and_combine_variants_in_one_session(self):
+        self.rows[1]["exercises"]["BENCH_press"] = {"sets": [
+            None, {}, {"reps": 0, "weight": 0}, {"reps": True, "weight": False},
+            {"reps": 4, "weight": -10}, {"reps": 4, "weight": float("inf")},
+        ]}
+        attempts = self.client.get("/workouts/exercises").json()["lastAttempts"]
+        self.assertEqual(attempts["benchpress"], {
+            "date": "2026-01-01", "sets": [{"reps": 3, "weight": 100}] * 2,
+        })
+
     def test_typo_in_query_and_history_combines_sets_but_excludes_incline(self):
         for suffix, volumes in [("", [600, 300]), ("/monthly", [450])]:
             data = self.client.get("/workouts/analytics" + suffix,
@@ -78,8 +118,9 @@ class ExerciseSearchTests(unittest.TestCase):
             self.assertEqual(routes.canonical_name(name), expected)
 
     def test_old_exercises_only_suggested_when_logging(self):
-        self.raw.return_value.append({"date": "2020-01-01", "exercises": {"Old Move": {}}})
+        self.raw.return_value.append({"date": "2020-01-01", "exercises": {"Old Move": {"sets": [{"reps": 1, "weight": 0}] }}})
         data = self.client.get("/workouts/exercises?today=2026-01-08").json()
+        self.assertEqual(data["lastAttempts"]["oldmove"]["date"], "2020-01-01")
         self.assertIn("Old Move", data["suggestions"])
         self.assertNotIn("Old Move", data["history"])
 

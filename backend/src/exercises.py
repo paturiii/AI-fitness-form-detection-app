@@ -45,7 +45,7 @@ def _words(name: str) -> list[str]:
 
 _labels = {name: name for name in EXERCISES} | ALIASES
 _labels.update({_plural(name): label for name, label in _labels.items()})
-_exact = {key(name): label for name, label in _labels.items()}
+EXACT_NAMES = {key(name): label for name, label in _labels.items()}
 _candidates = [(_words(name), label) for name, label in _labels.items()]
 
 
@@ -69,7 +69,7 @@ def _likely_typo(word: str, expected: str) -> bool:
 
 @lru_cache(maxsize=2048)
 def canonical_name(name: str) -> str:
-    exact = _exact.get(key(name))
+    exact = EXACT_NAMES.get(key(name))
     if exact:
         return exact
     words = _words(name)

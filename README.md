@@ -109,7 +109,8 @@ Feedback is generated using **pose estimation + rule-based biomechanics**, ensur
    - Backend-only secret or service role key → `SUPABASE_SERVICE_KEY`. Never include this key in Expo.
 3. In **Storage → New bucket**, create `workout-videos`. Keep **Public bucket** off and restrict allowed MIME types to `video/mp4`. Check the project upload limit against the expected annotated clip size.
 4. For new projects, create the [video analyses table](#video-analyses-table) in the Supabase SQL Editor before running the backend. The backend stores each recording’s summary as JSONB in `public.video_analyses`. Only the backend service role needs table access. Keep the bucket private. Files live at `<authenticated-user-id>/<analysis-id>.mp4`. Signed links last one hour. Link expiration does not delete a recording.
-5. (Optional) Disable email confirmation under **Auth → Settings → Email** to make signup instant during development
+5. Once `public.history` exists, apply the [workout log timestamp migration](supabase/migrations/20261226000100_history_logged_at.sql) in the SQL Editor. This records the order of new workouts logged on the same day. Existing rows keep their unknown log times.
+6. (Optional) Disable email confirmation under **Auth → Settings → Email** to make signup instant during development
 
 ### Video analyses table
 

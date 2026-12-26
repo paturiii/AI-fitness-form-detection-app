@@ -1,11 +1,9 @@
 import { useRef, useState } from "react";
-import { getTodayDate } from "../hooks/useWorkoutForm";
 import { Platform, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useQuery } from "@tanstack/react-query";
-import { useAuth } from "../context/AuthContext";
-import { api } from "../services/api";
 import { createExerciseSearch } from "../services/exerciseSearch";
+import { useExerciseOptions, type Options } from "../hooks/useExerciseOptions";
 import { colors } from "../services/values";
 
 type Props = {
@@ -15,22 +13,16 @@ type Props = {
   onSearch?: (name: string) => void;
 };
 
-type Options = { history: string[]; suggestions: string[]; aliases: Record<string, string> };
 const historySearch = (data: Options) => createExerciseSearch(data.history, data.aliases);
 const workoutSearch = (data: Options) => createExerciseSearch(data.suggestions, data.aliases);
 
 export default function ExerciseSearch({ value, onChange, onSearch, showAlternatives = false }: Props) {
-  const { user } = useAuth();
-  const today = getTodayDate();
   const input = useRef<TextInput>(null);
   const [focused, setFocused] = useState(false);
   const showMatches = focused || showAlternatives;
   const { data: search } = useQuery({
-    queryKey: ["exerciseNames", user?.id, today],
-    queryFn: () => api<Options>(`/workouts/exercises?today=${today}`),
+    ...useExerciseOptions(),
     select: onSearch ? historySearch : workoutSearch,
-    enabled: !!user,
-    staleTime: 5 * 60 * 1000,
   });
   const matches = showMatches && search ? search(value) : [];
 

@@ -1,3 +1,4 @@
+import type { LastAttempt } from "../hooks/useExerciseOptions";
 import ExerciseSearch from "./ExerciseSearch";
 import { View, Text, TextInput, TouchableOpacity, StyleSheet } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
@@ -8,6 +9,7 @@ export type ExerciseEntry = { name: string; sets: SetEntry[] };
 
 type Props = {
     exercise: ExerciseEntry;
+    lastAttempt?: LastAttempt;
     canRemove: boolean;
     onNameChange: (name: string) => void;
     onAddSet: () => void;
@@ -18,6 +20,7 @@ type Props = {
 
 export default function ExerciseCard({
     exercise,
+    lastAttempt,
     canRemove,
     onNameChange,
     onAddSet,
@@ -35,6 +38,26 @@ export default function ExerciseCard({
                     </TouchableOpacity>
                 )}
             </View>
+
+            {lastAttempt?.sets && lastAttempt.sets.length > 0 && (
+                <View style={styles.previous}>
+                    <View style={styles.previousHeading}>
+                        <Ionicons name="time-outline" size={15} color="#9ad4cf" />
+                        <Text style={styles.previousTitle}>
+                            Last attempt · {new Date(lastAttempt.date + "T00:00:00").toLocaleDateString()}
+                            {" · "}{lastAttempt.sets.length} {lastAttempt.sets.length === 1 ? "set" : "sets"}
+                        </Text>
+                    </View>
+                    {lastAttempt.sets.map(({ reps, weight }, index) => (
+                        <View key={index} style={styles.setRow} accessible
+                            accessibilityLabel={`Set ${index + 1}, ${reps} ${reps === 1 ? "rep" : "reps"} at ${weight} ${weight === 1 ? "pound" : "pounds"}`}>
+                            <Text style={styles.previousLabel}>Set {index + 1}</Text>
+                            <Text style={styles.previousValue}>{reps} {reps === 1 ? "rep" : "reps"}</Text>
+                            <Text style={styles.previousValue}>{weight} lbs</Text>
+                        </View>
+                    ))}
+                </View>
+            )}
 
             {exercise.sets.map((set, setIndex) => (
                 <View key={setIndex} style={styles.setRow}>
@@ -85,6 +108,19 @@ const styles = StyleSheet.create({
         gap: 8,
         marginBottom: 12,
     },
+
+    previous: {
+        backgroundColor: "#202e2e",
+        borderRadius: 8,
+        padding: 10,
+        marginBottom: 12,
+        gap: 6,
+    },
+
+    previousHeading: { flexDirection: "row", alignItems: "center", gap: 5 },
+    previousTitle: { flexShrink: 1, color: "#9ad4cf", fontSize: 13, fontWeight: "600" },
+    previousLabel: { flex: 1, color: "#b7cecb", fontSize: 13 },
+    previousValue: { flex: 1, color: "#eee", fontSize: 13, fontVariant: ["tabular-nums"] },
 
     input: {
         backgroundColor: colors.inputfields,
