@@ -1,49 +1,86 @@
+# SmartForm backend
+
+Follow the [project setup](../README.md#local-development) for Supabase, the MediaPipe model and Uvicorn. Once the server is running, open [FastAPI docs](http://localhost:8000/docs) for request and response schemas. `GET /` returns the health status.
+
+## Source guide
+
+| Path | Responsibility |
+| --- | --- |
+| [src/main.py](src/main.py) | Creates the app and registers routers |
+| [src/supabase_client.py](src/supabase_client.py) | Reads backend environment variables and initializes Supabase clients |
+| [src/dependencies.py](src/dependencies.py) | Validates bearer tokens and loads user data, history and splits |
+| [src/schemas.py](src/schemas.py) | Defines request and response models |
+| [src/exercises.py](src/exercises.py) | Defines common exercise names, aliases and name matching |
+| [src/analytics/models.py](src/analytics/models.py) | Calculates exercise performance metrics |
+| [src/analytics/pose_detection/push_ups.py](src/analytics/pose_detection/push_ups.py) | Tracks right-side landmarks, scores reps and renders annotated videos |
+
+## Routes
+
+Use the access token as `Authorization: Bearer <token>` for authenticated requests.
+
+| Router | Endpoints |
+| --- | --- |
+| [Auth](src/routes/auth_routes.py) | POST `/auth/signup`, `/auth/login`, `/auth/refresh`, `/auth/logout` and GET `/auth/me` |
+| [History](src/routes/history_routes.py) | GET `/history/` with offset and limit, PUT or DELETE `/history/{entry_id}` |
+| [Workouts](src/routes/workout_routes.py) | POST `/workouts/upload` logs a workout. GET `/workouts/` lists splits. POST `/workouts/add-split`, PUT `/workouts/update-split` and DELETE `/workouts/delete-split/{item_id}` manage splits. |
+| [Exercise data](src/routes/workout_routes.py) | GET `/workouts/exercises`, `/workouts/analytics` and `/workouts/analytics/monthly` |
+| [Profile](src/routes/profile_routes.py) | GET `/profile/` and `/profile/monthly-count` |
+| [Settings](src/routes/settings_routes.py) | GET `/settings/` |
+| [Recordings](src/routes/record_routes.py) | [Upload, list, playback and saved report endpoints](../README.md#record-api) |
+
+## Starter schema
+
+This is a minimal schema inferred from the backend queries for a **new** Supabase project. Run it once in the SQL Editor. Existing deployments may have additional fields or policies. The API uses the backend service key for these tables.
+
+```sql
+begin;
+
+create table public.profile (
+    id uuid primary key references auth.users(id) on delete cascade,
+    first_name text
+);
+
+create table public.workout_split (
+    id uuid primary key default gen_random_uuid(),
+    user_id uuid not null references auth.users(id) on delete cascade,
+    muscle_group text not null,
+    exercises jsonb not null
+);
+
+create table public.history (
+    id uuid primary key default gen_random_uuid(),
+    user_id uuid not null references auth.users(id) on delete cascade,
+    date date not null,
+    muscle_group text not null,
+    exercises jsonb not null
+);
+
+alter table public.profile enable row level security;
+alter table public.workout_split enable row level security;
+alter table public.history enable row level security;
+revoke all on public.profile, public.workout_split, public.history from public, anon, authenticated;
+grant select on public.profile to service_role;
+grant select, insert, update, delete on public.workout_split, public.history to service_role;
+
+commit;
 ```
-backend/
-├── src/
-│   ├── main.py                 # FastAPI entry point
-│   ├── supabase_client.py      # Supabase client init
-│   ├── dependencies.py         # Auth dependency (token validation)
-│   ├── schemas.py              # Pydantic models
-│   └── routes/
-│       ├── auth_routes.py      # /auth/signup, /auth/login, /auth/logout, /auth/me
-│       ├── home_routes.py      # /home/
-│       ├── profile_routes.py   # /profile/
-│       ├── settings_routes.py  # /settings/
-│       └── wokout_routes.py    # /workouts/upload
-├── requirements.txt
-└── .env.example
+
+Next, create the [video analyses table](../README.md#video-analyses-table) and apply the [history timestamp migration](../supabase/migrations/20261226000100_history_logged_at.sql). The migration adds `logged_at` to distinguish workouts entered on the same date. Signup creates an Auth user. The profile lookup tolerates a missing profile row.
+
+Both splits and workout logs store exercises by name. For example, a logged workout can contain this `exercises` value.
+
+```json
+{
+  "Bench Press": {
+    "sets": [{"reps": 8, "weight": 40}, {"reps": 6, "weight": 45}]
+  }
+}
 ```
 
+## Tests
 
-## DB
+From `backend/` with the virtual environment activated, run the test suite.
 
-```
-+-----------------------------+
-|          Profiles           |
-+-----------------------------+
-| id         : uuid           | 
-| name       : text           |
-| email      : text           |
-| avatar_url : text           |
-+-----------------------------+
-
-+-----------------------------+
-|        workout_split        |
-+-----------------------------+
-| user_id       : uuid        | 
-| id            : uuid        |
-| exercises     : json        |
-| muscle_group  : text        |
-+-----------------------------+
-
-+-----------------------------+
-|          history            |
-+-----------------------------+
-| user_id       : uuid        | 
-| id            : uuid        |
-| date          : date        |
-| exercises     : json        |
-| muscle_group  : text        |
-+-----------------------------+
+```bash
+python -m unittest discover -s tests
 ```

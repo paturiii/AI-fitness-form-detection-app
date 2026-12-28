@@ -1,36 +1,31 @@
-# File Structure
+# SmartForm mobile app
 
-```
-frontend/
-├── App.tsx
-└── src/
-    ├── context/AuthContext.tsx
-    ├── services
-    │   ├── api.ts
-    │   └── values.ts
-    ├── navigation/
-    │   ├── RootNavigator.tsx  # Auth guard: shows AuthStack or AppTabs
-    │   ├── AuthStack.tsx      # Login → Signup
-    │   └── AppTabs.tsx        # Home | Profile | Settings
-    └── screens/
-        ├── auth/
-        │   ├── LoginScreen.tsx
-        │   └── SignupScreen.tsx
-        ├── home
-        │   ├── Edit.tsx
-        │   ├── HomeScreen.tsx
-        │   └── HomeScreenStack.tsx
-        ├── profile
-        │   ├── AnalyticsScreen.tsx
-        │   ├── ProfileScreen.tsx
-        │   └── ProfileStack.tsx
-        ├── record
-        │   └── RecordScreen.tsx
-        ├── settings
-        │   └── SettingsScreen.tsx
-        └── workout
-            ├── NewWorkout.tsx
-            ├── StartWorkout.tsx
-            ├── WorkoutScreen.tsx
-            └── WorkoutStack.tsx
+Follow the [frontend setup](../README.md#frontend-setup) and [API URL instructions](../README.md#api-url-configuration) before signing in. The default API address targets the iOS simulator.
+
+## Navigation
+
+[App.tsx](App.tsx) starts the app. [RootNavigator](src/navigation/RootNavigator.tsx) uses [AuthContext](src/context/AuthContext.tsx) to choose between the [login and signup flow](src/navigation/AuthStack.tsx) and [four signed-in tabs](src/navigation/AppTabs.tsx).
+
+| Tab | Screens and actions |
+| --- | --- |
+| [Profile](src/screens/profile/ProfileStack.tsx) | Review monthly workout counts and open exercise analytics. |
+| [History](src/screens/history/HistoryScreenStack.tsx) | Browse past workouts and edit or delete entries. |
+| [Workout](src/screens/workout/WorkoutStack.tsx) | Manage saved splits, start a workout and compare sets with the latest logged attempt. |
+| [Record](src/screens/record/RecordStack.tsx) | Record or import a push-up video, review feedback and replay saved clips. |
+
+## Shared code
+
+- [api.ts](src/services/api.ts) defines the backend address, stores tokens with Expo SecureStore and handles session refresh.
+- [useExerciseOptions](src/hooks/useExerciseOptions.ts) loads suggestions, aliases and previous attempts. [ExerciseSearch](src/components/ExerciseSearch.tsx) uses [exerciseSearch.ts](src/services/exerciseSearch.ts) to match names and common spelling variations.
+- [WorkoutForm](src/components/WorkoutForm.tsx), [ExerciseCard](src/components/ExerciseCard.tsx) and [useWorkoutForm](src/hooks/useWorkoutForm.ts) manage exercise names, sets, weights and reps.
+- [RecordScreen](src/screens/record/RecordScreen.tsx) handles capture, library selection and upload. [PreviousRecordings](src/screens/record/PreviousRecordings.tsx) lists saved clips. [PreviewRecording](src/screens/record/PreviewRecording.tsx) loads playback and report data separately.
+- [FormDetails](src/screens/record/FormDetails.tsx) shows rep counts, timestamps, measurements and issues. Tap a rep during playback to jump to its start.
+
+## Checks
+
+After installing dependencies, run these commands from `frontend/`. The tests import TypeScript directly and have been checked with Node.js 24.
+
+```bash
+npx tsc --noEmit
+node --test tests/*.mjs
 ```
