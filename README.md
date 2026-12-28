@@ -1,15 +1,15 @@
 # SmartForm
 
-SmartForm is an Expo mobile app for logging workouts and reviewing recorded push-ups. A FastAPI backend handles authentication, workout history, analytics and video processing.
+SmartForm helps you log workouts, see your progress and review your push-up form on your phone.
 
 ## What you can do
 
-- Create and edit workout splits. Start a saved split to see the last sets you logged for each exercise.
-- Search for exercises by name or alias. Suggestions include your history, saved splits and a built-in exercise list.
-- Log reps and weights, edit past workouts and view monthly workout counts and exercise analytics.
-- Record or import a push-up video, review annotated playback and tap a rep to see where a form issue occurred.
+- **Save a workout routine.** When you start it again, the app shows the weight and reps you logged last time for each exercise.
+- **Find exercises faster.** Type a name or a shortcut like `RDL` for Romanian Deadlift. Suggestions include exercises from your past workouts and saved routines.
+- **Track progress.** Edit past workouts, see how often you trained each month and review charts for individual exercises.
+- **Review a push-up video.** Record a clip or choose one from your phone. Tap a rep in the report to replay it and read the feedback.
 
-**Video analysis currently supports push-ups only.** The recorder also lists Squat and Deadlift, but the API rejects those selections. Workout logging and search support a wider range of exercises.
+**Choose Push Up for video analysis.** You can log squats and deadlifts, but video feedback for those exercises is unavailable even though they appear in the recorder.
 
 ## Project structure
 
@@ -21,64 +21,45 @@ SmartForm is an Expo mobile app for logging workouts and reviewing recorded push
 
 ## Local development
 
-Set up Supabase first. Then run the backend and frontend in separate terminals from the repository root. The commands below use a macOS or Linux shell.
+You’ll need Python, Node.js with npm and a Supabase project. The commands below use a macOS or Linux shell.
+
+1. Set up Supabase to store accounts, workout logs and videos.
+2. Start the backend (the Python server) in one terminal.
+3. Start the frontend (the mobile app) in a second terminal.
+
+Start both terminals in the project’s top-level folder.
 
 ## Supabase Setup
 
 1. Create a project at [supabase.com](https://supabase.com)
-2. Go to **Settings → API** and copy:
+2. Create `backend/.env`. Copy these values from your Supabase project settings into the file.
    - `Project URL` → `SUPABASE_URL`
    - `anon public` key → `SUPABASE_KEY`
    - Backend-only secret or service role key → `SUPABASE_SERVICE_KEY`. Never include this key in Expo.
-3. In **Storage → New bucket**, create `workout-videos`. Keep **Public bucket** off and restrict allowed MIME types to `video/mp4`. Check the project upload limit against the expected annotated clip size.
-4. For a new project, run the [starter schema](backend/README.MD#starter-schema) and the [video analyses table SQL](#video-analyses-table) in the SQL Editor. For an existing project, check the tables before applying changes.
-5. Once `public.history` exists, apply the [workout log timestamp migration](supabase/migrations/20261226000100_history_logged_at.sql). This orders new workouts logged on the same day. Existing rows keep their unknown log times.
-6. Signup expects Supabase to return a session immediately. With email confirmation enabled, confirm the email and sign in if signup reports that no session was returned.
-
-### Video analyses table
-
-Run once for a new project.
-
-```sql
-create table public.video_analyses (
-    id uuid primary key,
-    user_id uuid not null references auth.users(id) on delete cascade,
-    exercise text not null,
-    summary jsonb not null check (jsonb_typeof(summary) = 'object'),
-    recalculated boolean not null default false,
-    created_at timestamptz not null default now()
-);
-create index video_analyses_user_created_idx on public.video_analyses (user_id, created_at desc);
-alter table public.video_analyses enable row level security;
-revoke all on public.video_analyses from public, anon, authenticated;
-grant select, insert on public.video_analyses to service_role;
-```
+3. In **Storage → New bucket**, create `workout-videos`. Keep **Public bucket** off and allow only `video/mp4` uploads. Make sure the upload limit is large enough for your videos.
+4. For a new project, run the [SQL to create the workout tables](backend/README.MD#starter-schema) and the [video analyses table SQL](backend/README.MD#video-analyses-table) in the SQL Editor. For an existing project, check the tables before applying changes.
+5. Once `public.history` exists, apply the [workout log timestamp migration](supabase/migrations/20261226000100_history_logged_at.sql). This lets the app tell which workout came last when you log two on the same day.
+6. If signup says “no session returned,” check your email for a confirmation link, then sign in.
 
 ## Backend Setup
+
+For video feedback, download the **Heavy** [MediaPipe pose model](https://ai.google.dev/edge/mediapipe/solutions/vision/pose_landmarker/python). Create the `backend/models` folder if needed and save the file as `backend/models/pose_landmarker_heavy.task`. You can log workouts without this file.
+
+In the first terminal, install the server packages and start the server.
 
 ```bash
 cd backend
 python3 -m venv venv
 source venv/bin/activate
 python -m pip install -r requirements.txt
-
-# Set SUPABASE_URL, SUPABASE_KEY and SUPABASE_SERVICE_KEY in backend/.env
-
-# Run the server
 uvicorn src.main:app --reload --host 0.0.0.0 --port 8000
 ```
 
-API docs will be at: [http://localhost:8000/docs](http://localhost:8000/docs)
-
-Install the [MediaPipe pose landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/pose_landmarker/python) **heavy** task file and place it at:
-
-```
-backend/models/pose_landmarker_heavy.task
-```
-
-The server can start without the model. Video analysis requires it.
+Open [the API docs](http://localhost:8000/docs) to check that the server is running. Leave this terminal open.
 
 ## Frontend Setup
+
+In the second terminal, install the app packages and start Expo.
 
 ```bash
 cd frontend
@@ -106,26 +87,13 @@ network and start the backend with `--host 0.0.0.0`.
 
 Run [backend tests](backend/README.MD#tests) and [frontend checks](frontend/README.md#checks) from their respective directories.
 
-## How Form Analysis Works
+## How form analysis works
 
-1. The user picks or records a workout video in `RecordScreen` (`expo-image-picker`).
-2. The clip is sent as multipart `POST /record/upload-video?exercise=push_up`.
-3. The backend writes the upload to a temp file, runs the per-exercise analyzer in `backend/src/analytics/pose_detection/` (currently `push_ups.py` — MediaPipe pose landmarker + a rule-based rep state machine), and produces an annotated MP4 with skeleton overlays and per-rep `GOOD` / `BAD` verdicts.
-4. The response is JSON: `{ analysis_id, video_url, summary: { good_reps, bad_reps, total_reps, reps: [...] } }`.
-5. The frontend streams the annotated clip directly from the signed Supabase `video_url` using `expo-video`. Signed links expire after one hour. The private MP4 remains at `<user-id>/<analysis-id>.mp4` in `workout-videos`.
-6. Saved playback loads form details separately so the clip remains playable while the report loads. Tap a rep to jump to it. Older cloud clips without reports are analyzed once from the annotated MP4. These recalculated results may differ from the original overlay.
+1. In **Record**, choose **Push Up**. Film one person from the right side with the phone horizontal. Keep the shoulders, wrists, hips and ankles in view.
+2. Select **Analyze Form**. The server tracks joint positions and checks each rep for issues such as limited depth or hips dropping.
+3. The app plays the video with lines showing the tracked joints. Each rep gets a **GOOD** or **BAD** label. Tap a rep in the report to jump to it.
+4. Open a saved recording to watch it again. The playback link expires after one hour, but the video stays saved. The app can request a new link.
 
-### `/record` API
+Older videos may have no saved report. The server then creates one from the processed video, so the new feedback may differ from the labels in the clip.
 
-| Method | Path                                  | Notes                                                                                       |
-| ------ | ------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `POST` | `/record/upload-video?exercise=<key>` | Multipart `video=<file>`. Bearer-authed. Currently supports `exercise=push_up`.             |
-| `POST` | `/record/video/{analysis_id}/analysis` | Returns the owner’s exercise, summary and recalculated flag. Saves a report if missing. |
-| `GET`  | `/record/videos?offset=0&limit=10` | Lists the signed-in user’s annotated recordings newest first. Returns IDs, upload times and the next offset. |
-| `GET`  | `/record/video/{analysis_id}`         | Returns a fresh signed `{ video_url }` for the authenticated owner. Requires a bearer token. |
-
-### Filming guidelines (push-ups)
-
-- Film the **right side** of the body in landscape — the analyzer tracks the right-side landmarks only.
-- Keep the whole body in frame from shoulder to ankle.
-- Single subject per clip. Recordings from `RecordScreen` are capped at 60 seconds.
+See the [recording API](backend/README.MD#recording-api) for upload and playback details.

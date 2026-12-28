@@ -26,11 +26,11 @@ Use the access token as `Authorization: Bearer <token>` for authenticated reques
 | [Exercise data](src/routes/workout_routes.py) | GET `/workouts/exercises`, `/workouts/analytics` and `/workouts/analytics/monthly` |
 | [Profile](src/routes/profile_routes.py) | GET `/profile/` and `/profile/monthly-count` |
 | [Settings](src/routes/settings_routes.py) | GET `/settings/` |
-| [Recordings](src/routes/record_routes.py) | [Upload, list, playback and saved report endpoints](../README.md#record-api) |
+| [Recordings](src/routes/record_routes.py) | [Upload, list, playback and saved report endpoints](#recording-api) |
 
 ## Starter schema
 
-This is a minimal schema inferred from the backend queries for a **new** Supabase project. Run it once in the SQL Editor. Existing deployments may have additional fields or policies. The API uses the backend service key for these tables.
+This SQL creates the tables the server reads and writes. It is based on the current code and intended for a **new** Supabase project. Run it once in the SQL Editor. Existing deployments may have additional fields or policies. The API uses the backend service key for these tables.
 
 ```sql
 begin;
@@ -65,7 +65,7 @@ grant select, insert, update, delete on public.workout_split, public.history to 
 commit;
 ```
 
-Next, create the [video analyses table](../README.md#video-analyses-table) and apply the [history timestamp migration](../supabase/migrations/20261226000100_history_logged_at.sql). The migration adds `logged_at` to distinguish workouts entered on the same date. Signup creates an Auth user. The profile lookup tolerates a missing profile row.
+Next, create the [video analyses table](#video-analyses-table) and apply the [history timestamp migration](../supabase/migrations/20261226000100_history_logged_at.sql). The migration adds `logged_at` to distinguish workouts entered on the same date. Signup creates an Auth user. The profile lookup tolerates a missing profile row.
 
 Both splits and workout logs store exercises by name. For example, a logged workout can contain this `exercises` value.
 
@@ -76,6 +76,38 @@ Both splits and workout logs store exercises by name. For example, a logged work
   }
 }
 ```
+
+### Video analyses table
+
+Run this once to store each recording’s feedback separately from the video.
+
+```sql
+create table public.video_analyses (
+    id uuid primary key,
+    user_id uuid not null references auth.users(id) on delete cascade,
+    exercise text not null,
+    summary jsonb not null check (jsonb_typeof(summary) = 'object'),
+    recalculated boolean not null default false,
+    created_at timestamptz not null default now()
+);
+create index video_analyses_user_created_idx on public.video_analyses (user_id, created_at desc);
+alter table public.video_analyses enable row level security;
+revoke all on public.video_analyses from public, anon, authenticated;
+grant select, insert on public.video_analyses to service_role;
+```
+
+## Recording API
+
+Sign in first and send your access token with each request.
+
+| Method | Path | What it does |
+| --- | --- | --- |
+| POST | `/record/upload-video?exercise=push_up` | Send the file in a multipart field named `video`. The response includes `analysis_id`, `video_url` and a `summary` with counts and individual reps. |
+| GET | `/record/videos?offset=0&limit=10` | List your saved recordings, newest first. Use the next offset to fetch more. |
+| GET | `/record/video/{analysis_id}` | Get a playback link valid for one hour. |
+| POST | `/record/video/{analysis_id}/analysis` | Load the saved report. If missing, the server creates it from the processed video and sets `recalculated` to true. |
+
+The server removes temporary files after processing. It saves the processed MP4 in the private `workout-videos` bucket at `<user-id>/<analysis-id>.mp4`.
 
 ## Tests
 
