@@ -67,7 +67,13 @@ npm ci
 npm start
 ```
 
-Press `i` for the iOS simulator or `a` for the Android emulator. For a physical device, configure the API address below and scan the QR code with a compatible Expo Go version.
+`npm start` runs Expo on localhost so only this computer can connect. Press `i` for the iOS simulator or `a` for the Android emulator. You can also run `npm start ios` or `npm run ios` to launch iOS directly.
+
+On Macs with Xcode 27 and Expo CLI 55, the [startup script](frontend/scripts/start.cjs) opens Device Hub when the separate Simulator app is missing. Use the npm commands above to enable this compatibility fix.
+
+To test on a phone, stop Expo with Ctrl+C and run `npm start -- --lan` from `frontend/` on a trusted network. Configure the API address below and scan the QR code with a compatible Expo Go version.
+
+You can override the localhost default with one Expo network option. In Expo CLI 55, `npm start -- --offline` also uses the local network. Offline mode skips internet requests, but other devices on the network may still reach the server.
 
 The Record tab requests camera access when you choose **Record** and photo library access when you choose **From Library**. Camera recordings are limited to 60 seconds.
 
