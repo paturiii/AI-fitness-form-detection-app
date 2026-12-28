@@ -6,13 +6,19 @@ type RepResult = {
   rep_number: number;
   start_frame: number;
   end_frame: number;
+  good: boolean;
+  issues: string[];
+} & ({
   min_elbow: number;
   min_back: number;
   max_back: number;
   min_depth_ratio: number | null;
-  good: boolean;
-  issues: string[];
-};
+} | {
+  min_hip: number;
+  min_knee: number;
+  top_hip: number;
+  top_knee: number;
+});
 
 export type AnalysisSummary = {
   fps: number;
@@ -76,9 +82,18 @@ export default function FormDetails({ summary, onSeek }: Props) {
               {onSeek && <Ionicons name="play-circle" color="#91D1CF" size={18} />}
               <Text style={styles.timeText}>{timestamp(start)} · {duration.toFixed(1)} s</Text>
             </View>
-            <Text style={styles.repStats}>Min elbow {rep.min_elbow}°  ·  Back {rep.min_back}–{rep.max_back}°</Text>
-            {rep.min_depth_ratio != null && (
-              <Text style={styles.repStats}>Min shoulder-to-wrist height · {rep.min_depth_ratio.toFixed(2)}× torso length</Text>
+            {"top_hip" in rep ? (
+              <>
+                <Text style={styles.repStats}>At top · Hip {rep.top_hip}° · Knee {rep.top_knee}°</Text>
+                <Text style={styles.repStats}>Minimum · Hip {rep.min_hip}° · Knee {rep.min_knee}°</Text>
+              </>
+            ) : (
+              <>
+                <Text style={styles.repStats}>Min elbow {rep.min_elbow}°  ·  Back {rep.min_back}–{rep.max_back}°</Text>
+                {rep.min_depth_ratio != null && (
+                  <Text style={styles.repStats}>Min shoulder-to-wrist height · {rep.min_depth_ratio.toFixed(2)}× torso length</Text>
+                )}
+              </>
             )}
             {rep.issues.map(issue => <Text key={issue} style={styles.repIssue}>• {issue}</Text>)}
           </Pressable>

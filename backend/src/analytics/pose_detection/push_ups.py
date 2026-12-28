@@ -12,36 +12,11 @@ Provides `analyze_pushups(input_video_path, output_video_path)` which:
 from __future__ import annotations
 
 import math
-import os
-from pathlib import Path
 from typing import Optional
 
 import cv2
-import mediapipe as mp
-from mediapipe.tasks import python
-from mediapipe.tasks.python import vision
 
-# =========================================================
-# MODEL PATH RESOLUTION
-# =========================================================
-# Resolve the pose-landmarker model relative to the backend root so the API
-# works regardless of the process CWD. Drop the model file at
-# `backend/models/pose_landmarker_heavy.task`.
-
-_BACKEND_ROOT = Path(__file__).resolve().parents[3]
-_DEFAULT_MODEL_PATH = _BACKEND_ROOT / "models" / "pose_landmarker_heavy.task"
-
-
-def _resolve_model_path(override: Optional[str] = None) -> str:
-    candidate = Path(override) if override else _DEFAULT_MODEL_PATH
-    if not candidate.exists():
-        raise FileNotFoundError(
-            f"Pose landmarker model not found at {candidate}. "
-            "Download `pose_landmarker_heavy.task` from MediaPipe and place it "
-            f"at {_DEFAULT_MODEL_PATH}."
-        )
-    return str(candidate)
-
+from .video import _label, calculate_angle, finish_video, pose_video
 
 # =========================================================
 # LANDMARK INDEXES (RIGHT SIDE)
@@ -95,42 +70,6 @@ DEPTH_SHOULDER_WRIST_RATIO = 0.70
 # rep is marked bad. This debounces single-frame landmark jitter.
 ISSUE_FRAME_FRACTION = 0.25
 MIN_ISSUE_FRAMES = 3
-
-
-# =========================================================
-# ANGLE HELPER
-# =========================================================
-
-def calculate_angle(a, b, c) -> int:
-    """Interior angle (degrees) at point b, formed by rays b->a and b->c."""
-    ax, ay = a
-    bx, by = b
-    cx, cy = c
-
-    ba = (ax - bx, ay - by)
-    bc = (cx - bx, cy - by)
-
-    dot = ba[0] * bc[0] + ba[1] * bc[1]
-    mag_ba = math.sqrt(ba[0] ** 2 + ba[1] ** 2)
-    mag_bc = math.sqrt(bc[0] ** 2 + bc[1] ** 2)
-
-    if mag_ba == 0 or mag_bc == 0:
-        return 0
-
-    cos_angle = max(-1.0, min(1.0, dot / (mag_ba * mag_bc)))
-    return int(math.degrees(math.acos(cos_angle)))
-
-
-def _label(frame, text, point, offset=(10, 0)) -> None:
-    cv2.putText(
-        frame,
-        text,
-        (point[0] + offset[0], point[1] + offset[1]),
-        cv2.FONT_HERSHEY_SIMPLEX,
-        0.6,
-        (255, 255, 255),
-        2,
-    )
 
 
 def _finalize_rep(rep: dict) -> None:
@@ -196,54 +135,15 @@ def analyze_pushups(
         }
     """
 
-    if not os.path.exists(input_video_path):
-        raise FileNotFoundError(f"Input video not found: {input_video_path}")
-
-    resolved_model = _resolve_model_path(model_path)
-
-    base_options = python.BaseOptions(model_asset_path=resolved_model)
-    options = vision.PoseLandmarkerOptions(
-        base_options=base_options,
-        running_mode=vision.RunningMode.VIDEO,
-        num_poses=1,
-    )
-
-    detector = vision.PoseLandmarker.create_from_options(options)
-    cap = cv2.VideoCapture(input_video_path)
-    if not cap.isOpened():
-        detector.close()
-        raise RuntimeError(f"Could not open video: {input_video_path}")
-
-    fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
-    width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-    height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-
     reps: list[dict] = []
     current_rep: Optional[dict] = None
     pushup_state = "up"
-    timestamp_ms = 0
     frame_idx = 0
-
-    # First pass: detect + record per-frame analysis into `reps`, and stash
-    # each frame's drawing data so we can paint the GOOD/BAD verdict during
-    # the same pass-through write (one decode/encode cycle).
-    per_frame_overlay: list[dict] = []
-
-    try:
-        while True:
-            success, frame = cap.read()
-            if not success:
-                break
-
-            h, w = frame.shape[:2]
-            rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-            mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_frame)
-            result = detector.detect_for_video(mp_image, timestamp_ms)
-
-            overlay: dict = {"landmarks": None}
-
-            if result.pose_landmarks:
-                landmarks = result.pose_landmarks[0]
+    per_frame_overlay = []
+    with pose_video(input_video_path, model_path) as (fps, w, h, frames):
+        for landmarks in frames:
+            overlay = {"landmarks": None}
+            if landmarks:
                 points = {}
                 for idx in IMPORTANT_LANDMARKS:
                     lm = landmarks[idx]
@@ -347,151 +247,42 @@ def analyze_pushups(
             if output_video_path is not None:
                 per_frame_overlay.append(overlay)
             frame_idx += 1
-            timestamp_ms += int(1000 / fps)
-    finally:
-        cap.release()
-        detector.close()
-
     # Close any rep still in progress at end-of-video so it shows in the replay.
     if current_rep is not None:
         current_rep["end_frame"] = max(0, frame_idx - 1)
         _finalize_rep(current_rep)
         reps.append(current_rep)
 
-    good_reps = sum(1 for r in reps if r["good"])
-    summary = {
-        "fps": fps,
-        "frame_count": frame_idx,
-        "total_reps": len(reps),
-        "good_reps": good_reps,
-        "bad_reps": len(reps) - good_reps,
-        "reps": [_rep_to_json(r) for r in reps],
-    }
-    if not frame_idx:
-        raise RuntimeError("No frames decoded")
-    if output_video_path is None:
-        return summary
+    return finish_video(input_video_path, output_video_path, fps, w, h, frame_idx,
+                        [_rep_to_json(r) for r in reps], per_frame_overlay,
+                        _draw_pose, _format_stats)
 
-    # Only new uploads need an annotated MP4.
-    fourcc = cv2.VideoWriter_fourcc(*"mp4v")
-    os.makedirs(os.path.dirname(os.path.abspath(output_video_path)), exist_ok=True)
-    writer = cv2.VideoWriter(output_video_path, fourcc, fps, (width, height))
 
-    if not writer.isOpened():
-        raise RuntimeError("Cannot encode annotated video")
+def _draw_pose(frame, overlay):
+    points = overlay.get("landmarks")
+    if points:
+        for lm_idx in IMPORTANT_LANDMARKS:
+            cv2.circle(frame, points[lm_idx], 6, (0, 255, 0), -1)
+        for s_idx, e_idx in CONNECTIONS:
+            cv2.line(frame, points[s_idx], points[e_idx], (255, 0, 0), 3)
 
-    # Build a lookup so each frame knows what rep (if any) it belongs to.
-    rep_by_frame: dict[int, dict] = {}
-    for r in reps:
-        for f in range(r["start_frame"], r["end_frame"] + 1):
-            rep_by_frame[f] = r
+        _label(frame, f"Elbow: {overlay['elbow_angle']}", points[RIGHT_ELBOW])
+        _label(frame, f"Back: {overlay['back_angle']}", points[RIGHT_HIP])
+        _label(frame, f"Knee: {overlay['knee_angle']}", points[RIGHT_KNEE], offset=(10, 20))
 
-    # Second pass: re-open the source video and write the annotated output
-    # using the cached per-frame overlay + the now-finalized rep verdicts.
-    cap = cv2.VideoCapture(input_video_path)
-    try:
-        idx = 0
-        while True:
-            success, frame = cap.read()
-            if not success:
-                break
+        state = overlay["pushup_state"]
+        state_color = (0, 255, 255) if state == "down" else (0, 200, 0)
+        cv2.putText(
+            frame,
+            state.upper(),
+            (points[RIGHT_ELBOW][0] + 10, points[RIGHT_ELBOW][1] + 25),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.6,
+            state_color,
+            2,
+        )
 
-            overlay = per_frame_overlay[idx] if idx < len(per_frame_overlay) else {"landmarks": None}
-            h, w = frame.shape[:2]
 
-            points = overlay.get("landmarks")
-            if points:
-                for lm_idx in IMPORTANT_LANDMARKS:
-                    cv2.circle(frame, points[lm_idx], 6, (0, 255, 0), -1)
-                for s_idx, e_idx in CONNECTIONS:
-                    cv2.line(frame, points[s_idx], points[e_idx], (255, 0, 0), 3)
-
-                _label(frame, f"Elbow: {overlay['elbow_angle']}", points[RIGHT_ELBOW])
-                _label(frame, f"Back: {overlay['back_angle']}", points[RIGHT_HIP])
-                _label(frame, f"Knee: {overlay['knee_angle']}", points[RIGHT_KNEE], offset=(10, 20))
-
-                state = overlay["pushup_state"]
-                state_color = (0, 255, 255) if state == "down" else (0, 200, 0)
-                cv2.putText(
-                    frame,
-                    state.upper(),
-                    (points[RIGHT_ELBOW][0] + 10, points[RIGHT_ELBOW][1] + 25),
-                    cv2.FONT_HERSHEY_SIMPLEX,
-                    0.6,
-                    state_color,
-                    2,
-                )
-
-            # Bottom strip with rep verdict.
-            strip = frame.copy()
-            cv2.rectangle(strip, (0, h - 120), (w, h), (0, 0, 0), -1)
-            cv2.addWeighted(strip, 0.55, frame, 0.45, 0, frame)
-
-            rep = rep_by_frame.get(idx)
-            if rep is not None:
-                color = (0, 200, 0) if rep["good"] else (0, 0, 255)
-                verdict = "GOOD" if rep["good"] else "BAD"
-                cv2.putText(
-                    frame,
-                    f"Rep #{rep['rep_number']}  --  {verdict}",
-                    (15, h - 85),
-                    cv2.FONT_HERSHEY_SIMPLEX,
-                    0.95,
-                    color,
-                    2,
-                )
-                for i, issue in enumerate(sorted(rep["issues"])[:2]):
-                    cv2.putText(
-                        frame,
-                        f"- {issue}",
-                        (15, h - 55 + i * 24),
-                        cv2.FONT_HERSHEY_SIMPLEX,
-                        0.55,
-                        (255, 255, 255),
-                        1,
-                    )
-                stats = (
-                    f"min elbow {rep['min_elbow']}°   "
-                    f"back range {rep['min_back']}-{rep['max_back']}°"
-                )
-                cv2.putText(
-                    frame,
-                    stats,
-                    (15, h - 10),
-                    cv2.FONT_HERSHEY_SIMPLEX,
-                    0.45,
-                    (200, 200, 200),
-                    1,
-                )
-            else:
-                cv2.putText(
-                    frame,
-                    "Between reps",
-                    (15, h - 50),
-                    cv2.FONT_HERSHEY_SIMPLEX,
-                    0.7,
-                    (180, 180, 180),
-                    2,
-                )
-
-            # Persistent HUD: good/bad totals so far.
-            good_so_far = sum(1 for r in reps if r["end_frame"] <= idx and r["good"])
-            bad_so_far = sum(1 for r in reps if r["end_frame"] <= idx and not r["good"])
-            cv2.rectangle(frame, (10, 10), (340, 60), (0, 0, 0), -1)
-            cv2.putText(
-                frame,
-                f"Good: {good_so_far}   Bad: {bad_so_far}",
-                (20, 45),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.9,
-                (0, 255, 0),
-                2,
-            )
-
-            writer.write(frame)
-            idx += 1
-    finally:
-        cap.release()
-        writer.release()
-
-    return summary
+def _format_stats(rep):
+    return (f"min elbow {rep['min_elbow']}°   "
+            f"back range {rep['min_back']}-{rep['max_back']}°")
