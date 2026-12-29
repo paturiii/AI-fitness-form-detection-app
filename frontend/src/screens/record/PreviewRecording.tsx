@@ -66,7 +66,7 @@ function ClipPlayer({ id, url, retry }: { id: string; url: string; retry: () => 
       <ScrollView style={styles.details} contentContainerStyle={styles.content}>
         {data ? (
           <>
-            <Text style={styles.heading}>{data.exercise === "push_up" ? "Push-up" : data.exercise} form</Text>
+            <Text style={styles.heading}>{data.exercise === "push_up" ? "Push-up" : data.exercise === "deadlift" ? "Deadlift" : data.exercise} form</Text>
             {data.recalculated && (
               <Text style={styles.note}>Recalculated from the saved video. Results may differ from the original overlay.</Text>
             )}

@@ -161,7 +161,9 @@ export default function RecordScreen({ navigation }: Props) {
       >
         {!activeVideoUri && (
           <Text style={styles.subtitle}>
-            Record or pick a workout video to get rep-by-rep form feedback.
+            {exercise === "deadlift"
+              ? "Film from the side with your hands and feet visible. Include a brief pause in the starting position before each lift."
+              : "Record or pick a workout video to get rep-by-rep form feedback."}
           </Text>
         )}
 

@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from postgrest.exceptions import APIError
 from storage3.exceptions import StorageApiError
 
+from ..analytics.pose_detection.deadlifts import analyze_deadlifts
 from ..analytics.pose_detection.push_ups import analyze_pushups
 from ..dependencies import get_current_user
 from ..supabase_client import SUPABASE_SERVICE_KEY, supabase_admin
@@ -18,7 +19,7 @@ router = APIRouter(prefix="/record", tags=["record"])
 
 VIDEO_BUCKET = "workout-videos"
 PLAYBACK_TTL_SECONDS = 3600
-_ANALYZERS = {"push_up": analyze_pushups}
+_ANALYZERS = {"push_up": analyze_pushups, "deadlift": analyze_deadlifts}
 
 
 def _private_bucket():
